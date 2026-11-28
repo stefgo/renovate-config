@@ -7,7 +7,7 @@ name: Renovate
 # schedule in default.json), but Renovate merges a pull request on the run
 # after its checks have turned green — so the Monday run opens the pull
 # requests and the Tuesday run merges the green ones. Run by hand to merge
-# sooner.
+# sooner. Where updates go to dev, the run after that brings them on to main.
 on:
   schedule:
     - cron: "0 12 * * *"
@@ -19,6 +19,10 @@ on:
         type: choice
         options: [info, debug]
         default: info
+      promote_dry_run:
+        description: "dev to main: only show what would be moved (Renovate itself runs as usual)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,8 +33,61 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Before Renovate, not after it: the checks of what Renovate merges into dev
+  # have only just started when its run ends.
+  promote:
+    name: dev to main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # The App's token, so that the push to main starts the workflows there.
+      # Only what the script needs -- workflows, because moving main over a
+      # commit that changes a workflow file asks for it.
+      - name: Create app token
+        id: app
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.RENOVATE_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-checks: read
+          permission-contents: write
+          permission-statuses: read
+          permission-workflows: write
+
+      - name: Checkout the script
+        uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+
+      - name: Move main to dev
+        run: node scripts/promote.mjs
+        env:
+          PROMOTE_TOKEN: ${{ steps.app.outputs.token }}
+          PROMOTE_BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          PROMOTE_DRY_RUN: ${{ inputs.promote_dry_run || false }}
+          # The repositories that extend react.json and so take updates on dev.
+          PROMOTE_REPOSITORIES: >-
+            [
+              "stefgo/dns-provider-manager",
+              "stefgo/keepalived-status-monitor",
+              "stefgo/docker-instance-manager",
+              "stefgo/samba-ad-manager",
+              "stefgo/proxmox-backup-client-manager",
+              "stefgo/react-ui-components"
+            ]
+
   renovate:
     name: Renovate
+    # A repository that could not be promoted is no reason to stop the updates.
+    needs: promote
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

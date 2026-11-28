@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+// Brings the updates Renovate merged into dev on to main, by fast forward.
+//
+// A branch can only be moved as a whole, so a repository is moved only when
+// everything dev is ahead by comes from Renovate and is green. Work of the
+// maintainer on dev holds the repository: what is not finished, or is to be
+// tried as a beta first, must not reach main by itself.
+//
+// Runs daily in .github/workflows/renovate.yml, before Renovate: what Renovate
+// merges into dev afterwards is checked there and follows on the next run. Plain
+// Node, nothing to install.
+
+import { appendFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+export const FROM = "dev";
+export const TO = "main";
+
+// What a check may end in without being red. Skipped is how a job that only
+// runs on main ends on dev.
+const PASSED = ["success", "skipped", "neutral"];
+const PER_PAGE = 100;
+
+// The message is thrown on purpose: a repository that cannot be read is an
+// error of the run, not a reason to leave it alone quietly.
+export function githubApi(token, base = "https://api.github.com") {
+    return async (method, path, body) => {
+        const response = await fetch(`${base}${path}`, {
+            method,
+            headers: {
+                accept: "application/vnd.github+json",
+                authorization: `Bearer ${token}`,
+                "x-github-api-version": "2022-11-28",
+            },
+            body: body && JSON.stringify(body),
+        });
+        const text = await response.text();
+        if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text}`);
+        return text ? JSON.parse(text) : undefined;
+    };
+}
+
+async function pages(api, path, list) {
+    const all = [];
+    for (let page = 1; ; page += 1) {
+        const items = list(await api("GET", `${path}?per_page=${PER_PAGE}&page=${page}`));
+        all.push(...items);
+        if (items.length < PER_PAGE) return all;
+    }
+}
+
+// Why the commit may not go to main, or undefined. No check at all is a reason
+// too: a commit nothing has looked at is not green.
+async function notGreen(api, repo, sha) {
+    const runs = await pages(api, `/repos/${repo}/commits/${sha}/check-runs`, (body) => body.check_runs);
+    const statuses = await pages(api, `/repos/${repo}/commits/${sha}/status`, (body) => body.statuses);
+
+    const pending = [
+        ...runs.filter((run) => run.status !== "completed").map((run) => run.name),
+        ...statuses.filter((status) => status.state === "pending").map((status) => status.context),
+    ];
+    const failed = [
+        ...runs.filter((run) => run.status === "completed" && !PASSED.includes(run.conclusion)).map((run) => run.name),
+        ...statuses.filter((status) => !["success", "pending"].includes(status.state)).map((status) => status.context),
+    ];
+    if (failed.length) return `red: ${[...new Set(failed)].join(", ")}`;
+    if (pending.length) return `still running: ${[...new Set(pending)].join(", ")}`;
+
+    const succeeded = runs.some((run) => run.conclusion === "success") || statuses.length > 0;
+    return succeeded ? undefined : "no check has run";
+}
+
+// What to do with one repository: { action: "none" | "hold" | "promote", ... }.
+export async function decide(api, repo, bot) {
+    // One commit for everything that follows. dev may move on meanwhile, and
+    // what is moved to main has to be what was checked.
+    const { object } = await api("GET", `/repos/${repo}/git/ref/heads/${FROM}`);
+    const { sha } = object;
+    const compare = await api("GET", `/repos/${repo}/compare/${TO}...${sha}?per_page=${PER_PAGE}`);
+
+    if (compare.ahead_by === 0) return { action: "none", reason: `${FROM} has nothing new` };
+    if (compare.behind_by > 0) return { action: "hold", reason: `${TO} has commits that ${FROM} does not have` };
+    // Only a page of the commits was read; the rest is unknown, not fine.
+    if (compare.commits.length !== compare.ahead_by) {
+        return { action: "hold", reason: `${compare.ahead_by} commits are too many to check` };
+    }
+
+    // The account GitHub knows, not the name in the commit, and only with a
+    // signature GitHub made: the author of a commit pushed from a computer is
+    // whatever git was told. A pull request of the bot that a person squashes
+    // keeps the bot as its author.
+    const foreign = compare.commits.filter(
+        (commit) => commit.author?.login !== bot || !commit.commit.verification?.verified,
+    );
+    if (foreign.length) {
+        const [first] = foreign;
+        const subject = first.commit.message.split("\n")[0];
+        return { action: "hold", reason: `${foreign.length} commit(s) not from ${bot}, first ${first.sha.slice(0, 7)} "${subject}"` };
+    }
+
+    const reason = await notGreen(api, repo, sha);
+    if (reason) return { action: "hold", reason };
+    return { action: "promote", sha, reason: `${compare.ahead_by} commit(s), up to ${sha.slice(0, 7)}` };
+}
+
+// force: false makes GitHub refuse anything but a fast forward, should main
+// have moved since it was compared.
+export async function promote(api, repo, bot, dryRun) {
+    const decision = await decide(api, repo, bot);
+    if (decision.action !== "promote" || dryRun) return decision;
+    await api("PATCH", `/repos/${repo}/git/refs/heads/${TO}`, { sha: decision.sha, force: false });
+    return decision;
+}
+
+// Every repository, whatever becomes of the others.
+export async function promoteAll(api, repos, bot, dryRun) {
+    const results = [];
+    for (const repo of repos) {
+        try {
+            results.push({ repo, ...(await promote(api, repo, bot, dryRun)) });
+        } catch (error) {
+            results.push({ repo, action: "error", reason: error.message });
+        }
+    }
+    return results;
+}
+
+const LABEL = { none: "nothing to do", hold: "held", error: "error" };
+
+// The reasons carry commit subjects and answers of the API.
+const cell = (text) => text.replace(/\s+/g, " ").replace(/[|\\`<>]/g, "\\$&");
+
+export function summary(results, dryRun) {
+    const title = `## ${FROM} to ${TO}${dryRun ? " (dry run)" : ""}`;
+    const rows = results.map(({ repo, action, reason }) => {
+        const label = LABEL[action] ?? (dryRun ? "would be moved" : "moved");
+        return `| ${repo} | ${label} | ${cell(reason)} |`;
+    });
+    return [title, "", "| Repository | Result | Reason |", "|---|---|---|", ...rows, ""].join("\n");
+}
+
+async function main() {
+    const { PROMOTE_TOKEN, PROMOTE_REPOSITORIES, PROMOTE_BOT, PROMOTE_DRY_RUN, GITHUB_STEP_SUMMARY } = process.env;
+    if (!PROMOTE_TOKEN || !PROMOTE_REPOSITORIES || !PROMOTE_BOT) {
+        throw new Error("PROMOTE_TOKEN, PROMOTE_REPOSITORIES and PROMOTE_BOT have to be set");
+    }
+    const dryRun = PROMOTE_DRY_RUN === "true";
+    const results = await promoteAll(githubApi(PROMOTE_TOKEN), JSON.parse(PROMOTE_REPOSITORIES), PROMOTE_BOT, dryRun);
+    const text = summary(results, dryRun);
+    console.log(text);
+    if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, text);
+    // A held repository is the normal case, an error is not.
+    if (results.some(({ action }) => action === "error")) process.exitCode = 1;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();

@@ -23,6 +23,8 @@ workflow in each repository.
   releases them as a patch, and noted in `.release/next.md`, so the release is
   not refused for want of a hand-written part. Everything else stays
   `ci(deps): …` (single action updates) or `chore(deps): …` and cuts no release.
+- **Brings `dev` on to `main`** in the React projects, once a day, while `dev` is
+  ahead by green updates only (see [From dev to main](#from-dev-to-main)).
 - Opens a pull request for a **security update** right away, outside the Monday
   window, as soon as GitHub reports a vulnerable version.
 - Keeps a **Dependency Dashboard** issue in each repository: pending, blocked and
@@ -35,8 +37,9 @@ workflow in each repository.
 | `default.json` | The shared preset every repository extends |
 | `react.json` | The preset of the React projects, on top of `default.json` |
 | `scripts/release-note.mjs` | Writes an update of the running system into the project's `.release/next.md` |
+| `scripts/promote.mjs` | Moves `main` of the React projects to `dev` |
 | `.github/workflows/renovate.yml` | The runner, daily at noon and on demand |
-| `.github/workflows/ci.yml` | Tests the script and validates the presets |
+| `.github/workflows/ci.yml` | Tests the scripts and validates the presets |
 | `renovate.json` | This repository's own config, so the runner's actions stay current too |
 
 ### Why the preset looks the way it does
@@ -115,6 +118,29 @@ image, and they share two more rules:
   default (`before 4am on monday`) never meets the runner's noon run. Like any
   runtime update it is a `fix(deps)` and leaves a line in `.release/next.md`.
 
+#### From dev to main
+
+Before Renovate starts, the run moves `main` of each React project to `dev`, by
+fast forward. What Renovate then merges into `dev` is checked there and follows
+on the next run. A project is moved when all of this holds:
+
+- `main` has no commit that `dev` does not have.
+- Every commit `dev` is ahead by is the bot's: GitHub names it as the author and
+  has signed the commit. A pull request of the bot that a person squashes counts,
+  so a Node update goes on to `main` once it is merged by hand.
+- At least one check has succeeded on the newest commit, and none is red,
+  cancelled or still running.
+
+Otherwise `main` stays as it is and the summary of the run says why. Work of the
+maintainer on `dev` therefore holds the project, **including the security updates
+that come after it**, until `dev` is merged into `main` by hand: it may be
+unfinished, or meant for a beta first.
+
+Nothing is released by this, but a push to `main` does what it always does there —
+in the applications it builds the rolling `:main` image. A run by hand with
+`promote_dry_run` only lists what would be moved. The projects are listed in
+`PROMOTE_REPOSITORIES` in the workflow.
+
 Everything else comes from `default.json`. The `@stefgo/*` packages they install
 from GitHub Packages are reached through the runner (see below).
 
@@ -131,7 +157,8 @@ from GitHub Packages are reached through the runner (see below).
    A React project extends `github>stefgo/renovate-config:react` instead.
    Repository-specific rules (groups, held versions) go below `extends`.
 3. Remove `.github/dependabot.yml` and any Dependabot merge workflow.
-4. Add the repository to `RENOVATE_REPOSITORIES` in the workflow.
+4. Add the repository to `RENOVATE_REPOSITORIES` in the workflow, and a React
+   project to `PROMOTE_REPOSITORIES` as well.
 
 A repository without a renovate config is skipped, so removing the file
 disconnects it.
