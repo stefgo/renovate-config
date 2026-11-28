@@ -141,10 +141,13 @@ disconnects it.
 The runner authenticates as a GitHub App, not with `GITHUB_TOKEN`: pull requests
 opened with `GITHUB_TOKEN` start no workflows, so their checks would never run.
 
-- **App permissions** (repository): Contents, Pull requests, Issues and Workflows
-  read & write; Checks, Commit statuses, Dependabot alerts and Metadata read. No
+- **App permissions** (repository): Contents, Pull requests, Issues, Workflows and
+  Commit statuses read & write; Checks, Dependabot alerts and Metadata read. No
   webhook. Without *Dependabot alerts* Renovate cannot see a vulnerability and
-  opens no security update.
+  opens no security update. Without write access to *Commit statuses* it cannot
+  set the status `minimumReleaseAge` brings: it pushes the branch, stops with
+  "Repository has changed during renovation" and never opens the pull request.
+  Security updates do not wait and still arrive, so the gap is easy to miss.
 - **This repository:** variable `RENOVATE_CLIENT_ID` (the app's Client ID) and
   secret `RENOVATE_APP_PRIVATE_KEY` (a private key generated for the app).
 - **GitHub Packages:** the npm registry there asks for a token even for a public
