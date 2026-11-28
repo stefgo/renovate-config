@@ -49,9 +49,8 @@ async function pages(api, path, list) {
     }
 }
 
-// Why the commit may not go to main, or undefined. No check at all is a reason
-// too: a commit nothing has looked at is not green.
-async function notGreen(api, repo, sha) {
+// What the checks of a commit say. A status is a check of the older kind.
+export async function checks(api, repo, sha) {
     const runs = await pages(api, `/repos/${repo}/commits/${sha}/check-runs`, (body) => body.check_runs);
     const statuses = await pages(api, `/repos/${repo}/commits/${sha}/status`, (body) => body.statuses);
 
@@ -63,11 +62,20 @@ async function notGreen(api, repo, sha) {
         ...runs.filter((run) => run.status === "completed" && !PASSED.includes(run.conclusion)).map((run) => run.name),
         ...statuses.filter((status) => !["success", "pending"].includes(status.state)).map((status) => status.context),
     ];
+    const succeeded = [
+        ...runs.filter((run) => run.conclusion === "success").map((run) => run.name),
+        ...statuses.filter((status) => status.state === "success").map((status) => status.context),
+    ];
+    return { failed, pending, succeeded };
+}
+
+// Why the commit may not go to main, or undefined. No check at all is a reason
+// too: a commit nothing has looked at is not green.
+async function notGreen(api, repo, sha) {
+    const { failed, pending, succeeded } = await checks(api, repo, sha);
     if (failed.length) return `red: ${[...new Set(failed)].join(", ")}`;
     if (pending.length) return `still running: ${[...new Set(pending)].join(", ")}`;
-
-    const succeeded = runs.some((run) => run.conclusion === "success") || statuses.length > 0;
-    return succeeded ? undefined : "no check has run";
+    return succeeded.length ? undefined : "no check has run";
 }
 
 // What to do with one repository: { action: "none" | "hold" | "promote", ... }.
@@ -112,6 +120,12 @@ export async function promote(api, repo, bot, dryRun) {
     return decision;
 }
 
+// A run by hand may be for one repository only. One that takes no updates on dev
+// leaves nothing to move.
+export function selected(repos, only) {
+    return only ? repos.filter((repo) => repo === only) : repos;
+}
+
 // Every repository, whatever becomes of the others.
 export async function promoteAll(api, repos, bot, dryRun) {
     const results = [];
@@ -128,10 +142,11 @@ export async function promoteAll(api, repos, bot, dryRun) {
 const LABEL = { none: "nothing to do", hold: "held", error: "error" };
 
 // The reasons carry commit subjects and answers of the API.
-const cell = (text) => text.replace(/\s+/g, " ").replace(/[|\\`<>]/g, "\\$&");
+export const cell = (text) => text.replace(/\s+/g, " ").replace(/[|\\`<>]/g, "\\$&");
 
 export function summary(results, dryRun) {
     const title = `## ${FROM} to ${TO}${dryRun ? " (dry run)" : ""}`;
+    if (results.length === 0) return [title, "", `The chosen repository takes no updates on ${FROM}.`, ""].join("\n");
     const rows = results.map(({ repo, action, reason }) => {
         const label = LABEL[action] ?? (dryRun ? "would be moved" : "moved");
         return `| ${repo} | ${label} | ${cell(reason)} |`;
@@ -140,12 +155,13 @@ export function summary(results, dryRun) {
 }
 
 async function main() {
-    const { PROMOTE_TOKEN, PROMOTE_REPOSITORIES, PROMOTE_BOT, PROMOTE_DRY_RUN, GITHUB_STEP_SUMMARY } = process.env;
+    const { PROMOTE_TOKEN, PROMOTE_REPOSITORIES, PROMOTE_ONLY, PROMOTE_BOT, PROMOTE_DRY_RUN, GITHUB_STEP_SUMMARY } = process.env;
     if (!PROMOTE_TOKEN || !PROMOTE_REPOSITORIES || !PROMOTE_BOT) {
         throw new Error("PROMOTE_TOKEN, PROMOTE_REPOSITORIES and PROMOTE_BOT have to be set");
     }
     const dryRun = PROMOTE_DRY_RUN === "true";
-    const results = await promoteAll(githubApi(PROMOTE_TOKEN), JSON.parse(PROMOTE_REPOSITORIES), PROMOTE_BOT, dryRun);
+    const repos = selected(JSON.parse(PROMOTE_REPOSITORIES), PROMOTE_ONLY);
+    const results = await promoteAll(githubApi(PROMOTE_TOKEN), repos, PROMOTE_BOT, dryRun);
     const text = summary(results, dryRun);
     console.log(text);
     if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, text);

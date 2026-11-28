@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { decide, promote, promoteAll, summary } from "./promote.mjs";
+import { decide, promote, promoteAll, selected, summary } from "./promote.mjs";
 
 const BOT = "stefgo-renovate[bot]";
 const REPO = "stefgo/example";
@@ -115,7 +115,24 @@ describe("promoteAll", () => {
     });
 });
 
+describe("selected", () => {
+    it("keeps every repository without a choice", () => {
+        assert.deepEqual(selected([REPO, "stefgo/other"], ""), [REPO, "stefgo/other"]);
+    });
+
+    it("keeps the chosen one, or none if it is not promoted", () => {
+        assert.deepEqual(selected([REPO, "stefgo/other"], REPO), [REPO]);
+        assert.deepEqual(selected([REPO], "stefgo/card"), []);
+    });
+});
+
 describe("summary", () => {
+    it("says so when the chosen repository is not promoted", () => {
+        const text = summary([], false);
+        assert.match(text, /takes no updates on dev/);
+        assert.doesNotMatch(text, /\|/);
+    });
+
     it("says what happened and escapes the reason", () => {
         const text = summary([{ repo: REPO, action: "error", reason: "a | b\nc" }, { repo: REPO, action: "promote", reason: "x" }], false);
         assert.match(text, /\| error \| a \\\| b c \|/);

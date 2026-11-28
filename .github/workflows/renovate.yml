@@ -14,6 +14,34 @@ on:
       timezone: Europe/Berlin
   workflow_dispatch:
     inputs:
+      repository:
+        description: Only this repository
+        type: choice
+        # The list of CONNECTED_REPOSITORIES once more; a test compares them.
+        options:
+          - all
+          - stefgo/renovate-config
+          - stefgo/ha-log-notifier
+          - stefgo/ha-crowdsec-integration
+          - stefgo/ha-dmarc-monitor
+          - stefgo/ha-legend-table
+          - stefgo/ha-statistics-extended-graph
+          - stefgo/dns-provider-manager
+          - stefgo/keepalived-status-monitor
+          - stefgo/docker-instance-manager
+          - stefgo/samba-ad-manager
+          - stefgo/proxmox-backup-client-manager
+          - stefgo/react-ui-components
+        default: all
+      step:
+        description: "Which step (all: open, merge and promote in turn, for a single repository)"
+        type: choice
+        options: [default, open, merge, promote, all]
+        default: default
+      ignore_schedule:
+        description: Open updates now instead of on Monday
+        type: boolean
+        default: false
       logLevel:
         description: Renovate log level
         type: choice
@@ -27,16 +55,48 @@ on:
 permissions:
   contents: read
 
-# Two runs on the same repository would race for the same branches.
+# Two runs on the same repository would race for the same branches. The step all
+# has a queue of its own: it starts the other steps as runs and waits for them, so
+# in the same queue they would wait for each other.
 concurrency:
-  group: renovate
+  group: ${{ inputs.step == 'all' && 'renovate-all' || 'renovate' }}
   cancel-in-progress: false
+
+env:
+  # Listed explicitly: a repository is connected by adding it to the
+  # app's installation and here, and nothing joins by accident.
+  CONNECTED_REPOSITORIES: >-
+    [
+      "stefgo/renovate-config",
+      "stefgo/ha-log-notifier",
+      "stefgo/ha-crowdsec-integration",
+      "stefgo/ha-dmarc-monitor",
+      "stefgo/ha-legend-table",
+      "stefgo/ha-statistics-extended-graph",
+      "stefgo/dns-provider-manager",
+      "stefgo/keepalived-status-monitor",
+      "stefgo/docker-instance-manager",
+      "stefgo/samba-ad-manager",
+      "stefgo/proxmox-backup-client-manager",
+      "stefgo/react-ui-components"
+    ]
+  # The repositories that extend react.json and so take updates on dev.
+  PROMOTE_REPOSITORIES: >-
+    [
+      "stefgo/dns-provider-manager",
+      "stefgo/keepalived-status-monitor",
+      "stefgo/docker-instance-manager",
+      "stefgo/samba-ad-manager",
+      "stefgo/proxmox-backup-client-manager",
+      "stefgo/react-ui-components"
+    ]
 
 jobs:
   # Before Renovate, not after it: the checks of what Renovate merges into dev
   # have only just started when its run ends.
   promote:
     name: dev to main
+    if: ${{ !inputs.step || inputs.step == 'default' || inputs.step == 'promote' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -72,22 +132,13 @@ jobs:
           PROMOTE_TOKEN: ${{ steps.app.outputs.token }}
           PROMOTE_BOT: ${{ steps.app.outputs.app-slug }}[bot]
           PROMOTE_DRY_RUN: ${{ inputs.promote_dry_run || false }}
-          # The repositories that extend react.json and so take updates on dev.
-          PROMOTE_REPOSITORIES: >-
-            [
-              "stefgo/dns-provider-manager",
-              "stefgo/keepalived-status-monitor",
-              "stefgo/docker-instance-manager",
-              "stefgo/samba-ad-manager",
-              "stefgo/proxmox-backup-client-manager",
-              "stefgo/react-ui-components"
-            ]
+          PROMOTE_ONLY: ${{ inputs.repository != 'all' && inputs.repository || '' }}
 
   renovate:
     name: Renovate
     # A repository that could not be promoted is no reason to stop the updates.
     needs: promote
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (!inputs.step || contains(fromJSON('["default", "open", "merge"]'), inputs.step)) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -136,23 +187,15 @@ jobs:
           docker-volumes: /tmp:/tmp;${{ github.workspace }}/scripts:/opt/renovate-config/scripts:ro
         env:
           LOG_LEVEL: ${{ inputs.logLevel || 'info' }}
-          # Listed explicitly: a repository is connected by adding it to the
-          # app's installation and here, and nothing joins by accident.
           RENOVATE_REPOSITORIES: >-
-            [
-              "stefgo/renovate-config",
-              "stefgo/ha-log-notifier",
-              "stefgo/ha-crowdsec-integration",
-              "stefgo/ha-dmarc-monitor",
-              "stefgo/ha-legend-table",
-              "stefgo/ha-statistics-extended-graph",
-              "stefgo/dns-provider-manager",
-              "stefgo/keepalived-status-monitor",
-              "stefgo/docker-instance-manager",
-              "stefgo/samba-ad-manager",
-              "stefgo/proxmox-backup-client-manager",
-              "stefgo/react-ui-components"
-            ]
+            ${{ inputs.repository && inputs.repository != 'all' && format('["{0}"]', inputs.repository) || env.CONNECTED_REPOSITORIES }}
+          # force wins over the presets and their rules. Without the schedule the
+          # limit of two new pull requests an hour goes as well, as it does for
+          # an update ticked in the Dependency Dashboard.
+          RENOVATE_FORCE: >-
+            ${{ inputs.step == 'open'
+            && (inputs.ignore_schedule && '{"automerge":false,"schedule":["at any time"],"prHourlyLimit":0}' || '{"automerge":false}')
+            || (inputs.ignore_schedule && '{"schedule":["at any time"],"prHourlyLimit":0}' || '{}') }}
           # @stefgo/* comes from GitHub Packages, whose npm registry asks for a
           # token even for a public package. This job's GITHUB_TOKEN (packages:
           # read) is enough, and unlike a personal token it never expires. The
@@ -175,3 +218,52 @@ jobs:
           # The one command a postUpgradeTask may run, exactly as default.json
           # names it. No shell: the command is split into its arguments.
           RENOVATE_ALLOWED_COMMANDS: '["^node /opt/renovate-config/scripts/release-note\\.mjs$"]'
+
+  # Starts the steps open, merge and promote as runs of this workflow, one after
+  # the other, and waits for the checks in between. It changes nothing itself.
+  all:
+    name: All steps
+    if: ${{ inputs.step == 'all' }}
+    runs-on: ubuntu-latest
+    # A little more than the limit of the script, which stops in an orderly way.
+    timeout-minutes: 58
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      # Reads the pull requests and checks of the repository, nothing more. It is
+      # valid for an hour, which is what the limit of the script comes from.
+      - name: Create app token
+        id: app
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.RENOVATE_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-checks: read
+          permission-contents: read
+          permission-pull-requests: read
+          permission-statuses: read
+
+      - name: Checkout the script
+        uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+
+      - name: Open, merge and promote
+        run: node scripts/run-all.mjs
+        env:
+          RUN_ALL_TOKEN: ${{ steps.app.outputs.token }}
+          # Starts the steps. A workflow_dispatch is the one event GITHUB_TOKEN
+          # may start a run with.
+          RUN_ALL_DISPATCH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ALL_BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          RUN_ALL_REPOSITORY: ${{ inputs.repository }}
+          RUN_ALL_DRY_RUN: ${{ inputs.promote_dry_run }}
+          RUN_ALL_IGNORE_SCHEDULE: ${{ inputs.ignore_schedule }}
+          RUN_ALL_LOG_LEVEL: ${{ inputs.logLevel }}

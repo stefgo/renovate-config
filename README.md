@@ -38,6 +38,7 @@ workflow in each repository.
 | `react.json` | The preset of the React projects, on top of `default.json` |
 | `scripts/release-note.mjs` | Writes an update of the running system into the project's `.release/next.md` |
 | `scripts/promote.mjs` | Moves `main` of the React projects to `dev` |
+| `scripts/run-all.mjs` | Takes one repository through all steps with a single start |
 | `.github/workflows/renovate.yml` | The runner, daily at noon and on demand |
 | `.github/workflows/ci.yml` | Tests the scripts and validates the presets |
 | `renovate.json` | This repository's own config, so the runner's actions stay current too |
@@ -157,7 +158,8 @@ from GitHub Packages are reached through the runner (see below).
    A React project extends `github>stefgo/renovate-config:react` instead.
    Repository-specific rules (groups, held versions) go below `extends`.
 3. Remove `.github/dependabot.yml` and any Dependabot merge workflow.
-4. Add the repository to `RENOVATE_REPOSITORIES` in the workflow, and a React
+4. Add the repository to `CONNECTED_REPOSITORIES` in the workflow and to the
+   options of its input `repository` (a test compares the two), and a React
    project to `PROMOTE_REPOSITORIES` as well.
 
 A repository without a renovate config is skipped, so removing the file
@@ -195,7 +197,52 @@ opened with `GITHUB_TOKEN` start no workflows, so their checks would never run.
 
 ## Running it by hand
 
-*Actions → Renovate → Run workflow*, optionally with log level `debug`. A run by
-hand merges green pull requests without waiting for the next noon. To force an
-update outside the Monday window, tick it in the repository's Dependency
-Dashboard issue; the next run opens the pull request.
+*Actions → Renovate → Run workflow*. Without a choice the run does what the daily
+one does. The inputs narrow it:
+
+- **`repository`** — only this one, instead of all of them.
+- **`step`** — only a part of the run:
+
+  | Step | What it does |
+  |---|---|
+  | `default` | `dev` to `main`, then Renovate, as every day |
+  | `open` | Renovate opens and updates pull requests and merges none |
+  | `merge` | Renovate without `dev` to `main`: merges what is green, and may open new pull requests |
+  | `promote` | Only `dev` to `main` |
+  | `all` | `open`, `merge` and `promote` in turn, see below |
+
+- **`ignore_schedule`** — open updates now instead of on Monday, and without
+  Renovate's limit of two new pull requests an hour. The three days an npm release
+  has to wait still apply. For single updates, tick them in the repository's
+  Dependency Dashboard issue instead; the next run opens them.
+- **`promote_dry_run`** — only show what `dev` to `main` would move. Renovate
+  itself runs as usual and merges.
+- **`logLevel`** — `debug` for the full log.
+
+```bash
+gh workflow run renovate.yml -R stefgo/renovate-config \
+  -f repository=stefgo/react-ui-components -f step=all -f ignore_schedule=true
+```
+
+### All steps with one start
+
+`step: all` takes a single repository the whole way. It starts the steps as runs of
+the same workflow and waits for the checks in between:
+
+1. `open`, then wait until no check on the bot's pull requests is running.
+2. `merge` while one of them is green and the last round has moved something.
+   Renovate merges about one per run and rebuilds the others, hence the rounds. A
+   red pull request stays open and holds nothing; one that is merged by hand (a
+   Node major) costs a round without effect.
+3. Wait for the checks on `dev`, then `promote`, under the same conditions as
+   [every day](#from-dev-to-main). A repository without `dev` ends after step 2,
+   with the updates on its default branch.
+
+It stops, red and without moving `main`, when a step fails or is cancelled, after
+12 rounds, or after 50 minutes (the app token is valid for an hour). Starting it
+again goes on from there. Cancelling it does not cancel the step that is running.
+The summary links every step and names the pull requests that stay open.
+
+The queue keeps a single waiting run: a start by hand can take the place of the
+daily run if that is still waiting. `all` starts a step again that was replaced
+this way, the daily run is to be started again by hand.
