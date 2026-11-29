@@ -32,6 +32,7 @@ on:
           - stefgo/samba-ad-manager
           - stefgo/proxmox-backup-client-manager
           - stefgo/react-ui-components
+          - stefgo/my-banking-manager
         default: all
       step:
         description: "Which step (all: open, merge and promote in turn, for a single repository)"
@@ -78,7 +79,8 @@ env:
       "stefgo/docker-instance-manager",
       "stefgo/samba-ad-manager",
       "stefgo/proxmox-backup-client-manager",
-      "stefgo/react-ui-components"
+      "stefgo/react-ui-components",
+      "stefgo/my-banking-manager"
     ]
   # The repositories that extend react.json and so take updates on dev.
   PROMOTE_REPOSITORIES: >-
@@ -88,7 +90,8 @@ env:
       "stefgo/docker-instance-manager",
       "stefgo/samba-ad-manager",
       "stefgo/proxmox-backup-client-manager",
-      "stefgo/react-ui-components"
+      "stefgo/react-ui-components",
+      "stefgo/my-banking-manager"
     ]
 
 jobs:
