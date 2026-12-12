@@ -135,7 +135,7 @@ jobs:
 
       - uses: actions/setup-node@v7.1.0
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Move main to dev
         run: node scripts/promote.mjs
@@ -264,7 +264,7 @@ jobs:
 
       - uses: actions/setup-node@v7.1.0
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Open, merge and promote
         run: node scripts/run-all.mjs
