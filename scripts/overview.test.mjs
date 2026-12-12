@@ -1,0 +1,233 @@
+import { strict as assert } from "node:assert";
+import { describe, it } from "node:test";
+import { STALE_DAYS, TITLE, alerts, collect, needsYou, newItems, previousKeys, publish, pulls, render, sections, state } from "./overview.mjs";
+
+const BOT = "stefgo-renovate[bot]";
+const REPO = "stefgo/example";
+const HOME = "stefgo/renovate-config";
+const NOW = Date.parse("2026-12-12T12:00:00Z");
+const daysAgo = (days) => new Date(NOW - days * 24 * 60 * 60 * 1000).toISOString();
+
+const alert = (number, { severity = "medium", name = "minimatch", fix = "11.0.8", days = 1 } = {}) => ({
+    number,
+    html_url: `https://github.com/${REPO}/security/dependabot/${number}`,
+    created_at: daysAgo(days),
+    security_advisory: { severity },
+    dependency: { package: { name } },
+    security_vulnerability: { first_patched_version: fix && { identifier: fix } },
+});
+const pull = (number, { login = BOT, body = "🚦 **Automerge**: Enabled." } = {}) => ({
+    number,
+    title: `chore(deps): update ${number}`,
+    html_url: `https://github.com/${REPO}/pull/${number}`,
+    user: { login },
+    head: { sha: String(number).repeat(40).slice(0, 40) },
+    body,
+});
+const run = (conclusion, name = "Tests") => ({ name, status: "completed", conclusion });
+
+const DASHBOARD_BODY = [
+    "This issue lists Renovate updates.",
+    "",
+    "## Awaiting Schedule",
+    "",
+    " - [ ] <!-- unschedule-branch=renovate/a -->chore(deps): update a",
+    " - [ ] <!-- unschedule-branch=renovate/b -->chore(deps): update b",
+    "",
+    "## ⚠️ Errored",
+    "",
+    " - [ ] <!-- retry-branch=renovate/c -->fix(deps): update c",
+    " - [ ] <!-- create-all-rate-limited-prs -->🔐 **Create all rate-limited PRs at once** 🔐",
+    "",
+    "## Detected Dependencies",
+    "",
+    "<details><summary>npm</summary></details>",
+    "",
+    " - [ ] <!-- manual job -->Check this box to trigger a request for Renovate to run again on this repository",
+].join("\n");
+
+// A repository as the API shows it. runs: the check runs of every head.
+function fakeApi(state = {}) {
+    const { alertList = [], pullList = [], runs = [run("success")], statuses = [], issues = [], disabled, fail, home = [] } = state;
+    const calls = [];
+    const api = async (method, path, body) => {
+        calls.push({ method, path, body });
+        if (fail && path.startsWith(`/repos/${fail}/`)) throw new Error("GET: 404 Not Found");
+        if (method !== "GET") return { number: 9, node_id: "I_9", html_url: `https://github.com/${HOME}/issues/9` };
+        if (path.includes("/dependabot/alerts")) {
+            if (disabled) throw new Error(`GET ${path}: 403 {"message":"Dependabot alerts are disabled for this repository."}`);
+            return alertList;
+        }
+        const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1);
+        const slice = (items) => (page === 1 ? items : []);
+        if (path.includes("/check-runs")) return { check_runs: slice(runs) };
+        if (path.includes("/status")) return { statuses: slice(statuses) };
+        if (path.includes("/pulls?")) return slice(pullList);
+        if (path.startsWith(`/repos/${HOME}/issues?`)) return slice(home);
+        if (path.includes("/issues?")) return slice(issues);
+        throw new Error(`unexpected ${method} ${path}`);
+    };
+    return { api, calls, writes: () => calls.filter(({ method }) => method !== "GET") };
+}
+
+const dashboardIssue = { number: 3, title: "Dependency Dashboard", html_url: `https://github.com/${REPO}/issues/3`, body: DASHBOARD_BODY };
+
+describe("sections", () => {
+    it("counts the updates of each section and leaves out the rest", () => {
+        assert.deepEqual(sections(DASHBOARD_BODY), [
+            { heading: "Awaiting Schedule", count: 2 },
+            { heading: "Errored", count: 1 },
+        ]);
+    });
+});
+
+describe("alerts", () => {
+    it("counts by severity and keeps what an item needs", async () => {
+        const { api } = fakeApi({ alertList: [alert(1, { severity: "high", days: 9 }), alert(2, { fix: null })] });
+        const found = await alerts(api, REPO, NOW);
+        assert.deepEqual(found.counts, { critical: 0, high: 1, medium: 1, low: 0 });
+        assert.deepEqual(
+            found.open.map(({ number, days, fix }) => ({ number, days, fix })),
+            [
+                { number: 1, days: 9, fix: "11.0.8" },
+                { number: 2, days: 1, fix: null },
+            ],
+        );
+    });
+
+    it("says when the alerts are off", async () => {
+        assert.deepEqual(await alerts(fakeApi({ disabled: true }).api, REPO, NOW), { disabled: true });
+    });
+});
+
+describe("state", () => {
+    it("is red, running or green by the checks", async () => {
+        assert.equal(await state(fakeApi({ runs: [run("success"), run("failure", "Lint")] }).api, REPO, "a"), "red");
+        assert.equal(await state(fakeApi({ runs: [{ name: "Tests", status: "in_progress" }] }).api, REPO, "a"), "running");
+        assert.equal(await state(fakeApi().api, REPO, "a"), "green");
+    });
+
+    it("is none when only Renovate's own status is there", async () => {
+        const statuses = [{ context: "renovate/stability-days", state: "success" }];
+        assert.equal(await state(fakeApi({ runs: [], statuses }).api, REPO, "a"), "none");
+    });
+});
+
+describe("pulls", () => {
+    it("takes only the bot's and tells the ones merged by hand", async () => {
+        const pullList = [pull(1), pull(2, { body: "🚦 **Automerge**: Disabled by config." }), pull(3, { login: "stefgo" })];
+        const found = await pulls(fakeApi({ pullList }).api, REPO, BOT);
+        assert.deepEqual(
+            found.map(({ number, manual, state: s }) => ({ number, manual, state: s })),
+            [
+                { number: 1, manual: false, state: "green" },
+                { number: 2, manual: true, state: "green" },
+            ],
+        );
+    });
+});
+
+describe("collect", () => {
+    it("reads every repository, whatever becomes of the others", async () => {
+        const { api } = fakeApi({ fail: "stefgo/broken", issues: [dashboardIssue] });
+        const results = await collect(api, ["stefgo/broken", REPO], BOT, NOW);
+        assert.match(results[0].error, /404/);
+        assert.equal(results[1].dashboard.number, 3);
+    });
+});
+
+describe("needsYou", () => {
+    const result = (overrides = {}) => ({
+        repo: REPO,
+        alerts: { counts: { critical: 0, high: 0, medium: 0, low: 0 }, open: [] },
+        pulls: [],
+        dashboard: undefined,
+        ...overrides,
+    });
+    const keys = (results) => needsYou(results).flatMap((item) => item.keys);
+
+    it("is empty when Renovate handles everything", () => {
+        assert.deepEqual(needsYou([result({ pulls: [{ number: 1, title: "a", state: "green", manual: false }] })]), []);
+    });
+
+    it("lists red, unchecked and hand-merged pull requests", () => {
+        const open = [
+            { number: 1, title: "a", state: "red", manual: true },
+            { number: 2, title: "b", state: "none", manual: false },
+            { number: 3, title: "c", state: "running", manual: true },
+            { number: 4, title: "d", state: "running", manual: false },
+        ];
+        assert.deepEqual(keys([result({ pulls: open })]), [`red:${REPO}#1`, `no-checks:${REPO}#2`, `manual:${REPO}#3`]);
+    });
+
+    it("lists a dashboard section that waits for a decision, not the schedule", () => {
+        const dashboard = { number: 3, url: "u", sections: sections(DASHBOARD_BODY) };
+        assert.deepEqual(keys([result({ dashboard })]), [`dashboard:${REPO}:Errored`]);
+    });
+
+    it("lists an alert without a fix at once and one with a fix after a week", () => {
+        const open = [
+            { number: 1, severity: "high", name: "a", fix: "1.0.1", days: 1 },
+            { number: 2, severity: "low", name: "b", fix: null, days: 0 },
+            { number: 3, severity: "medium", name: "c", fix: "2.0.1", days: STALE_DAYS },
+        ];
+        const items = needsYou([result({ alerts: { counts: {}, open } })]);
+        assert.deepEqual(items[0].keys, [`alert:${REPO}:2`, `alert:${REPO}:3`]);
+        assert.match(items[0].text, /b \(low, no fix yet\), c \(medium, 7 days\)/);
+    });
+
+    it("lists alerts that are off and repositories that cannot be read", () => {
+        assert.deepEqual(keys([result({ alerts: { disabled: true } }), { repo: "stefgo/broken", error: "GET: 404 | x" }]), [
+            `alerts-off:${REPO}`,
+            "error:stefgo/broken",
+        ]);
+    });
+});
+
+describe("render and its keys", () => {
+    const results = [{ repo: REPO, error: "boom" }];
+    const items = needsYou(results);
+    const body = render(results, items, { bot: BOT, now: NOW });
+
+    it("keeps the keys of the items for the next run", () => {
+        assert.deepEqual(previousKeys(body), [`error:${REPO}`]);
+        assert.deepEqual(previousKeys("written by hand"), []);
+    });
+
+    it("says when nothing needs a human", () => {
+        assert.match(render([], [], { bot: BOT, now: NOW }), /## Needs you\n\nNothing\./);
+    });
+
+    it("finds what is new", () => {
+        const a = { keys: ["a"], text: "a" };
+        const bc = { keys: ["b", "c"], text: "bc" };
+        assert.deepEqual(newItems([a, bc], ["a", "b"]), [bc]);
+        assert.deepEqual(newItems([a, bc], ["a", "b", "c"]), []);
+    });
+});
+
+describe("publish", () => {
+    const item = { keys: ["k"], text: "something" };
+
+    it("opens and pins the issue, and comments on what is new", async () => {
+        const { api, writes } = fakeApi();
+        await publish(api, HOME, undefined, "body", [item], "stefgo");
+        const done = writes();
+        assert.deepEqual(done[0], { method: "POST", path: `/repos/${HOME}/issues`, body: { title: TITLE, body: "body" } });
+        assert.equal(done[1].path, "/graphql");
+        assert.equal(done[2].path, `/repos/${HOME}/issues/9/comments`);
+        assert.match(done[2].body.body, /^@stefgo New since the last run:\n\n- something\n/);
+    });
+
+    it("writes nothing when nothing changed", async () => {
+        const { api, writes } = fakeApi();
+        await publish(api, HOME, { number: 9, body: "body" }, "body", [], undefined);
+        assert.deepEqual(writes(), []);
+    });
+
+    it("updates the body quietly when nothing is new", async () => {
+        const { api, writes } = fakeApi();
+        await publish(api, HOME, { number: 9, body: "old" }, "new", [], "stefgo");
+        assert.deepEqual(writes(), [{ method: "PATCH", path: `/repos/${HOME}/issues/9`, body: { body: "new" } }]);
+    });
+});

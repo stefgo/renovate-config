@@ -1,10 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "The React projects: npm workspaces, a container image and a dev branch that takes every change first. See README.md.",
+  "description": "The React projects: npm workspaces, a container image and a dev branch that takes every change first (the lock file refresh comes from default.json). See README.md.",
   "extends": ["github>stefgo/renovate-config"],
-  "baseBranchPatterns": ["dev"],
-  "lockFileMaintenance": {
-    "enabled": true,
-    "schedule": ["on monday"]
-  }
+  "baseBranchPatterns": ["dev"]
 }

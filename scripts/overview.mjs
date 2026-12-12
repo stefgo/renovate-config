@@ -1,0 +1,297 @@
+#!/usr/bin/env node
+// Keeps one issue in this repository, "Dependency Overview", with the state of
+// every repository the GitHub App is installed on: open Dependabot alerts, the
+// bot's open pull requests and their checks, and what the repository's
+// Dependency Dashboard holds. It replaces opening a dashboard and an alert page
+// in each repository.
+//
+// What Renovate handles on its own is only counted. What waits for a human is
+// listed at the top under "Needs you": a red pull request, one that is merged by
+// hand, one without checks (Renovate never merges it), an error or a decision in
+// a dashboard, an alert without a fix, or one Renovate has not fixed within a
+// week. An item that was not there on the last run is posted as a comment as
+// well, so it notifies; the rest of the issue changes quietly.
+//
+// Runs in .github/workflows/overview.yml after every run of Renovate, when the
+// dashboards are fresh. Plain Node, nothing to install.
+
+import { appendFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { cell, checks, githubApi } from "./promote.mjs";
+
+export const TITLE = "Dependency Overview";
+export const DASHBOARD = "Dependency Dashboard";
+export const SEVERITIES = ["critical", "high", "medium", "low"];
+// A week: the lock file refresh comes every Monday, so an alert Renovate can fix
+// is gone by then.
+export const STALE_DAYS = 7;
+// The keys of the last run's items, kept in the issue itself.
+const MARKER = /<!-- overview-attention (\[.*?\]) -->/;
+// Dashboard sections that wait for a decision or report a failure. "Awaiting
+// Schedule", "Pending Status Checks" and the like resolve themselves.
+const NEEDS_YOU = /errored|problem|approval|blocked|abandon/i;
+const PER_PAGE = 100;
+const DAY = 24 * 60 * 60 * 1000;
+
+async function pages(api, path, list = (body) => body) {
+    const all = [];
+    const glue = path.includes("?") ? "&" : "?";
+    for (let page = 1; ; page += 1) {
+        const items = list(await api("GET", `${path}${glue}per_page=${PER_PAGE}&page=${page}`));
+        all.push(...items);
+        if (items.length < PER_PAGE) return all;
+    }
+}
+
+const url = (repo, path = "") => `https://github.com/${repo}${path}`;
+const short = (repo) => repo.split("/")[1];
+
+export async function installedRepositories(api) {
+    const repos = await pages(api, "/installation/repositories", (body) => body.repositories);
+    return repos
+        .filter((repo) => !repo.archived)
+        .map((repo) => repo.full_name)
+        .sort();
+}
+
+// The alerts endpoint pages by cursor; one page of a hundred is plenty here, and
+// a full page says so instead of hiding the rest.
+export async function alerts(api, repo, now) {
+    let list;
+    try {
+        list = await api("GET", `/repos/${repo}/dependabot/alerts?state=open&per_page=${PER_PAGE}`);
+    } catch (error) {
+        if (/Dependabot alerts are disabled/i.test(error.message)) return { disabled: true };
+        throw error;
+    }
+    const counts = Object.fromEntries(SEVERITIES.map((severity) => [severity, 0]));
+    const open = list.map((alert) => {
+        const severity = alert.security_advisory?.severity ?? "low";
+        counts[severity] = (counts[severity] ?? 0) + 1;
+        return {
+            number: alert.number,
+            severity,
+            name: alert.dependency?.package?.name ?? "?",
+            fix: alert.security_vulnerability?.first_patched_version?.identifier ?? null,
+            days: Math.floor((now - Date.parse(alert.created_at)) / DAY),
+            url: alert.html_url,
+        };
+    });
+    return { counts, open, truncated: list.length === PER_PAGE };
+}
+
+// red, running, green, or none: a pull request with no check but Renovate's own
+// never turns green for Renovate, so it is never merged.
+export async function state(api, repo, sha) {
+    const { failed, pending, succeeded } = await checks(api, repo, sha);
+    if (failed.length) return "red";
+    if (pending.length) return "running";
+    return succeeded.some((name) => !name.startsWith("renovate/")) ? "green" : "none";
+}
+
+export async function pulls(api, repo, bot) {
+    const open = (await pages(api, `/repos/${repo}/pulls?state=open`)).filter((pull) => pull.user?.login === bot);
+    const result = [];
+    for (const pull of open) {
+        result.push({
+            number: pull.number,
+            title: pull.title,
+            url: pull.html_url,
+            state: await state(api, repo, pull.head.sha),
+            // Renovate writes into the body whether it merges the pull request.
+            manual: /\*\*Automerge\*\*: Disabled/.test(pull.body ?? ""),
+        });
+    }
+    return result;
+}
+
+// The sections of a dashboard and how many updates each lists. A section
+// without a checkbox (Detected Dependencies) is left out.
+export function sections(body = "") {
+    return body
+        .split(/^## /m)
+        .slice(1)
+        .map((part) => ({
+            heading: part.split("\n")[0].replace(/[^\p{L}\p{N} /-]/gu, "").trim(),
+            // One checkbox per update; the ones that act on all of them, or ask
+            // for another run, are not updates.
+            count: (part.match(/^ *- \[[ x]\] .*$/gm) ?? []).filter((line) => !/-all-|manual job/.test(line)).length,
+        }))
+        .filter(({ count }) => count > 0);
+}
+
+export async function dashboard(api, repo, bot) {
+    const issues = await pages(api, `/repos/${repo}/issues?state=open&creator=${encodeURIComponent(bot)}`);
+    const issue = issues.find((item) => !item.pull_request && item.title === DASHBOARD);
+    return issue && { number: issue.number, url: issue.html_url, sections: sections(issue.body ?? "") };
+}
+
+// Every repository, whatever becomes of the others.
+export async function collect(api, repos, bot, now) {
+    const results = [];
+    for (const repo of repos) {
+        try {
+            results.push({
+                repo,
+                alerts: await alerts(api, repo, now),
+                pulls: await pulls(api, repo, bot),
+                dashboard: await dashboard(api, repo, bot),
+            });
+        } catch (error) {
+            results.push({ repo, error: error.message });
+        }
+    }
+    return results;
+}
+
+// What waits for a human, as { keys, text }. The keys say whether an item is
+// new; one item may stand for several alerts.
+export function needsYou(results) {
+    const items = [];
+    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board } of results) {
+        const link = `[${short(repo)}](${url(repo)})`;
+        if (error) {
+            items.push({ keys: [`error:${repo}`], text: `${link}: could not be read — ${cell(error).slice(0, 200)}` });
+            continue;
+        }
+        if (found.disabled) {
+            items.push({ keys: [`alerts-off:${repo}`], text: `${link}: Dependabot alerts are off ([turn on](${url(repo, "/settings/security_analysis")}))` });
+        }
+        for (const pull of open) {
+            const ref = `[${short(repo)}#${pull.number}](${pull.url}) ${cell(pull.title)}`;
+            if (pull.state === "red") items.push({ keys: [`red:${repo}#${pull.number}`], text: `${ref}: checks are red` });
+            else if (pull.state === "none") items.push({ keys: [`no-checks:${repo}#${pull.number}`], text: `${ref}: has no checks, so Renovate does not merge it` });
+            else if (pull.manual) items.push({ keys: [`manual:${repo}#${pull.number}`], text: `${ref}: is merged by hand` });
+        }
+        for (const { heading, count } of board?.sections ?? []) {
+            if (NEEDS_YOU.test(heading)) {
+                items.push({ keys: [`dashboard:${repo}:${heading}`], text: `[${short(repo)}#${board.number}](${board.url}): ${count} in "${cell(heading)}"` });
+            }
+        }
+        const left = (found.open ?? []).filter((alert) => !alert.fix || alert.days >= STALE_DAYS);
+        if (left.length) {
+            const names = left.map((alert) => `${cell(alert.name)} (${alert.severity}, ${alert.fix ? `${alert.days} days` : "no fix yet"})`);
+            items.push({
+                keys: left.map((alert) => `alert:${repo}:${alert.number}`),
+                text: `[${short(repo)}](${url(repo, "/security/dependabot")}): ${left.length} alert(s) Renovate has not fixed — ${[...new Set(names)].join(", ")}`,
+            });
+        }
+    }
+    return items;
+}
+
+function alertCell(repo, found) {
+    if (found.disabled) return "off";
+    const total = SEVERITIES.reduce((sum, severity) => sum + found.counts[severity], 0);
+    if (total === 0) return "–";
+    const text = SEVERITIES.map((severity) => found.counts[severity]).join("/");
+    return `[${text}${found.truncated ? "+" : ""}](${url(repo, "/security/dependabot")})`;
+}
+
+function pullCell(repo, open, bot) {
+    if (open.length === 0) return "–";
+    const query = encodeURIComponent(`is:pr is:open author:app/${bot.replace(/\[bot\]$/, "")}`);
+    const tally = {};
+    for (const pull of open) tally[pull.state] = (tally[pull.state] ?? 0) + 1;
+    const parts = ["green", "running", "red", "none"].filter((key) => tally[key]).map((key) => `${tally[key]} ${key === "none" ? "without checks" : key}`);
+    return `[${open.length}](${url(repo, `/pulls?q=${query}`)}): ${parts.join(", ")}`;
+}
+
+function dashboardCell(board) {
+    if (!board) return "no Renovate";
+    const parts = board.sections.map(({ heading, count }) => `${count} ${cell(heading).toLowerCase()}`);
+    return `[#${board.number}](${board.url})${parts.length ? `: ${parts.join(", ")}` : ""}`;
+}
+
+export function render(results, items, { bot, now, runUrl }) {
+    const keys = items.flatMap((item) => item.keys);
+    const rows = results.map(({ repo, error, alerts: found, pulls: open, dashboard: board }) => {
+        const name = `[${short(repo)}](${url(repo)})`;
+        if (error) return `| ${name} | error | error | error |`;
+        return `| ${name} | ${alertCell(repo, found)} | ${pullCell(repo, open, bot)} | ${dashboardCell(board)} |`;
+    });
+    const stamp = new Date(now).toISOString().slice(0, 16).replace("T", " ");
+    return [
+        `<!-- overview-attention ${JSON.stringify(keys)} -->`,
+        `Updated ${stamp} UTC${runUrl ? ` after [this run](${runUrl})` : ""}, for every repository the app is installed on. Written by \`scripts/overview.mjs\`; changes here are overwritten.`,
+        "",
+        "## Needs you",
+        "",
+        ...(items.length ? items.map((item) => `- ${item.text}`) : ["Nothing. Everything else Renovate handles on its own."]),
+        "",
+        "## Repositories",
+        "",
+        "| Repository | Alerts (critical/high/medium/low) | Bot pull requests | Dependency Dashboard |",
+        "|---|---|---|---|",
+        ...rows,
+        "",
+    ].join("\n");
+}
+
+export function previousKeys(body = "") {
+    const match = MARKER.exec(body);
+    if (!match) return [];
+    try {
+        return JSON.parse(match[1]);
+    } catch {
+        return [];
+    }
+}
+
+export function newItems(items, before) {
+    const known = new Set(before);
+    return items.filter((item) => item.keys.some((key) => !known.has(key)));
+}
+
+// Pinned when it is created, so it stays at the top of the issues. A pin that
+// fails is no reason to fail the run.
+async function pin(api, nodeId) {
+    try {
+        await api("POST", "/graphql", { query: "mutation($id: ID!) { pinIssue(input: { issueId: $id }) { issue { number } } }", variables: { id: nodeId } });
+    } catch (error) {
+        console.warn(`Could not pin the issue: ${error.message}`);
+    }
+}
+
+export async function findIssue(api, home, bot) {
+    const issues = await pages(api, `/repos/${home}/issues?state=open&creator=${encodeURIComponent(bot)}`);
+    return issues.find((item) => !item.pull_request && item.title === TITLE);
+}
+
+// Writes the issue, or opens it, and comments on what is new.
+export async function publish(api, home, issue, body, fresh, mention) {
+    if (!issue) {
+        issue = await api("POST", `/repos/${home}/issues`, { title: TITLE, body });
+        await pin(api, issue.node_id);
+    } else if (issue.body !== body) {
+        await api("PATCH", `/repos/${home}/issues/${issue.number}`, { body });
+    }
+    if (fresh.length) {
+        const lines = [`${mention ? `@${mention} ` : ""}New since the last run:`, "", ...fresh.map((item) => `- ${item.text}`), ""];
+        await api("POST", `/repos/${home}/issues/${issue.number}/comments`, { body: lines.join("\n") });
+    }
+    return issue;
+}
+
+async function main() {
+    const { OVERVIEW_TOKEN, OVERVIEW_BOT, OVERVIEW_REPOSITORY, OVERVIEW_MENTION, OVERVIEW_RUN_URL, GITHUB_STEP_SUMMARY } = process.env;
+    if (!OVERVIEW_TOKEN || !OVERVIEW_BOT || !OVERVIEW_REPOSITORY) {
+        throw new Error("OVERVIEW_TOKEN, OVERVIEW_BOT and OVERVIEW_REPOSITORY have to be set");
+    }
+    const api = githubApi(OVERVIEW_TOKEN);
+    const now = Date.now();
+    const repos = await installedRepositories(api);
+    const results = await collect(api, repos, OVERVIEW_BOT, now);
+    const items = needsYou(results);
+    const body = render(results, items, { bot: OVERVIEW_BOT, now, runUrl: OVERVIEW_RUN_URL });
+    const existing = await findIssue(api, OVERVIEW_REPOSITORY, OVERVIEW_BOT);
+    const fresh = newItems(items, previousKeys(existing?.body));
+    const issue = await publish(api, OVERVIEW_REPOSITORY, existing, body, fresh, OVERVIEW_MENTION);
+    const text = `## ${TITLE}\n\n[#${issue.number}](${issue.html_url}): ${items.length} item(s) need you, ${fresh.length} new.\n\n${body}`;
+    console.log(text);
+    if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, text);
+    // A repository that cannot be read shows in the issue and fails the run.
+    if (results.some(({ error }) => error)) process.exitCode = 1;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();

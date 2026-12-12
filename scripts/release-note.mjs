@@ -18,7 +18,6 @@ import { pathToFileURL } from "node:url";
 
 export const NOTES_FILE = ".release/next.md";
 export const HEADING = "### Dependency updates";
-export const LOCK_LINE = "- Locked dependencies refreshed to the newest versions their ranges allow";
 
 const ITEM = /^- `([^`]+)`( image)? (\S+) → (\S+)$/;
 
@@ -35,25 +34,17 @@ function version(upgrade, side) {
 // The condition of the runtime rule in default.json, once more: the data file
 // holds every update of the branch, and a branch may mix -- the Node major
 // carries the image next to .nvmrc and @types/node, which only CI and the
-// editor see.
-export function isRuntime({ manager, depType, packageFile = "", updateType }) {
-    return (
-        updateType === "lockFileMaintenance" ||
-        (manager === "npm" && depType === "dependencies") ||
-        (manager === "dockerfile" && !packageFile.includes(".dev"))
-    );
+// editor see. The lock file refresh is not part of it: it is a chore and cuts
+// no release.
+export function isRuntime({ manager, depType, packageFile = "" }) {
+    return (manager === "npm" && depType === "dependencies") || (manager === "dockerfile" && !packageFile.includes(".dev"));
 }
 
 // One entry per dependency: node in four FROM lines is one update. The first
 // upgrade names the version it comes from, the last the one it goes to.
 export function entries(upgrades) {
     const byKey = new Map();
-    let lockFile = false;
     for (const upgrade of upgrades.filter(isRuntime)) {
-        if (upgrade.updateType === "lockFileMaintenance") {
-            lockFile = true;
-            continue;
-        }
         if (!upgrade.depName) continue;
         const image = upgrade.manager === "dockerfile";
         const key = `${upgrade.depName}${image ? " image" : ""}`;
@@ -63,7 +54,7 @@ export function entries(upgrades) {
         const known = byKey.get(key);
         byKey.set(key, { name: upgrade.depName, image, from: known ? known.from : from, to });
     }
-    return { items: [...byKey.values()], lockFile };
+    return { items: [...byKey.values()] };
 }
 
 function line({ name, image, from, to }) {
@@ -75,8 +66,8 @@ function line({ name, image, from, to }) {
 // it came from and takes the new target, so the list does not grow until the
 // next release empties the file.
 export function updateNotes(text, upgrades) {
-    const { items, lockFile } = entries(upgrades);
-    if (items.length === 0 && !lockFile) return text;
+    const { items } = entries(upgrades);
+    if (items.length === 0) return text;
 
     const lines = text.replace(/\s+$/, "").split("\n");
     let heading = lines.findIndex((l) => l.trim() === HEADING);
@@ -103,7 +94,6 @@ export function updateNotes(text, upgrades) {
             list[at] = line({ ...item, from: ITEM.exec(list[at])[3] });
         }
     }
-    if (lockFile && !list.includes(LOCK_LINE)) list.push(LOCK_LINE);
 
     // A heading followed by text and no list gets a blank line on both sides.
     const after = lines.slice(end);

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
-import { HEADING, LOCK_LINE, entries, updateNotes } from "./release-note.mjs";
+import { HEADING, entries, updateNotes } from "./release-note.mjs";
 
 const TEMPLATE = "<!--\nThe hand-written part of the next release.\n-->\n";
 
@@ -48,8 +48,8 @@ describe("entries", () => {
         assert.deepEqual(items, [{ name: "node", image: true, from: "22", to: "24" }]);
     });
 
-    it("recognises the lock file maintenance", () => {
-        assert.deepEqual(entries([{ updateType: "lockFileMaintenance", manager: "npm" }]), { items: [], lockFile: true });
+    it("leaves out the lock file maintenance, which is a chore", () => {
+        assert.deepEqual(entries([{ updateType: "lockFileMaintenance", manager: "npm" }]), { items: [] });
     });
 });
 
@@ -93,14 +93,12 @@ describe("updateNotes", () => {
     });
 
     it("gives the same notes when it runs twice", () => {
-        const once = updateNotes(TEMPLATE, [fastify, { updateType: "lockFileMaintenance" }]);
-        assert.equal(updateNotes(once, [fastify, { updateType: "lockFileMaintenance" }]), once);
+        const once = updateNotes(TEMPLATE, [fastify]);
+        assert.equal(updateNotes(once, [fastify]), once);
     });
 
-    it("notes the lock file maintenance once", () => {
-        const once = updateNotes(TEMPLATE, [{ updateType: "lockFileMaintenance" }]);
-        assert.equal(once, `${TEMPLATE}\n${HEADING}\n\n${LOCK_LINE}\n`);
-        assert.equal(updateNotes(once, [{ updateType: "lockFileMaintenance" }]), once);
+    it("writes nothing for the lock file maintenance", () => {
+        assert.equal(updateNotes(TEMPLATE, [{ updateType: "lockFileMaintenance", manager: "npm" }]), TEMPLATE);
     });
 
     it("fills a heading that has text but no list yet", () => {
