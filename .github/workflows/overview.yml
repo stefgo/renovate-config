@@ -1,0 +1,63 @@
+name: Overview
+
+# One issue, "Dependency Overview", instead of a Dependency Dashboard and an alert
+# page in every repository: what waits for a human at the top, a row per
+# repository below. See scripts/overview.mjs.
+#
+# After every run of Renovate, when the dashboards and pull requests are fresh,
+# and by hand. A run of step all starts several runs of Renovate; each brings a
+# new overview, which only comments on what is new, so that costs nothing.
+on:
+  workflow_run:
+    workflows: [Renovate]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The newest run reads the newest state; an older one has nothing left to say.
+concurrency:
+  group: overview
+  cancel-in-progress: true
+
+jobs:
+  overview:
+    name: Dependency Overview
+    runs-on: ubuntu-latest
+    steps:
+      # The App's token: it reaches every repository of the installation, and the
+      # issue is the bot's, not the maintainer's. Reading only, except issues,
+      # which the overview itself is.
+      - name: Create app token
+        id: app
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.RENOVATE_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-checks: read
+          permission-issues: write
+          permission-pull-requests: read
+          permission-statuses: read
+          permission-vulnerability-alerts: read
+
+      - name: Checkout the script
+        uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+
+      - name: Write the overview
+        run: node scripts/overview.mjs
+        env:
+          OVERVIEW_TOKEN: ${{ steps.app.outputs.token }}
+          OVERVIEW_BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          OVERVIEW_REPOSITORY: ${{ github.repository }}
+          # Named in the comment on what is new, so that it notifies.
+          OVERVIEW_MENTION: ${{ github.repository_owner }}
+          OVERVIEW_RUN_URL: ${{ github.event.workflow_run.html_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}

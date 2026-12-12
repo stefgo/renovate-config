@@ -18,17 +18,25 @@ workflow in each repository.
 - **Covers** GitHub Actions, npm, Python requirements, pre-commit hooks and, in
   the React projects, Dockerfiles and Compose files.
 - **Makes an update of the running system releasable:** an npm `dependency`
-  (not a `devDependency`), the base image of a shipped Dockerfile (not `*.dev`)
-  and the lock file refresh are committed as `fix(deps): …`, so `bump: auto`
-  releases them as a patch, and noted in `.release/next.md`, so the release is
+  (not a `devDependency`) and the base image of a shipped Dockerfile (not `*.dev`)
+  are committed as `fix(deps): …`, so `bump: auto` releases them as a patch, and noted in `.release/next.md`, so the release is
   not refused for want of a hand-written part. Everything else stays
   `ci(deps): …` (single action updates) or `chore(deps): …` and cuts no release.
 - **Brings `dev` on to `main`** in the React projects, once a day, while `dev` is
   ahead by green updates only (see [From dev to main](#from-dev-to-main)).
 - Opens a pull request for a **security update** right away, outside the Monday
-  window, as soon as GitHub reports a vulnerable version.
+  window, as soon as GitHub or [osv.dev](https://osv.dev) reports a vulnerable
+  version of a dependency a package file names, labelled `security`.
+- **Refreshes the lock files** every Monday, in every repository, as a
+  `chore(deps)` that cuts no release: that is what fixes a vulnerability in a
+  package that only comes in through another one (see
+  [The lock file refresh](#the-lock-file-refresh)).
 - Keeps a **Dependency Dashboard** issue in each repository: pending, blocked and
-  scheduled updates, with checkboxes to start one right away.
+  scheduled updates and the vulnerabilities still open, with checkboxes to start
+  one right away.
+- Keeps **one Dependency Overview** issue here, pinned, across all repositories:
+  what waits for a human at the top, a row per repository below (see
+  [The overview](#the-overview)).
 
 ## Files
 
@@ -39,7 +47,9 @@ workflow in each repository.
 | `scripts/release-note.mjs` | Writes an update of the running system into the project's `.release/next.md` |
 | `scripts/promote.mjs` | Moves `main` of the React projects to `dev` |
 | `scripts/run-all.mjs` | Takes one repository through all steps with a single start |
+| `scripts/overview.mjs` | Writes the Dependency Overview issue |
 | `.github/workflows/renovate.yml` | The runner, daily at noon and on demand |
+| `.github/workflows/overview.yml` | The overview, after every run of the runner and on demand |
 | `.github/workflows/ci.yml` | Tests the scripts and validates the presets |
 | `renovate.json` | This repository's own config, so the runner's actions stay current too |
 
@@ -51,8 +61,8 @@ workflow in each repository.
 - `semanticCommitType: chore` for npm, pip and pre-commit — a `fix` commit cuts a
   patch release, and a build tool, a test or a linter changes nothing a user
   runs. The runtime rule below makes what does reach the running system a `fix`.
-- The runtime rule — npm `dependencies`, the base images of the Dockerfiles that
-  are shipped, the lock file refresh. They end up in the image (after
+- The runtime rule — npm `dependencies` and the base images of the Dockerfiles
+  that are shipped. They end up in the image (after
   `npm prune --omit=dev`) or in a card's bundle, so an update of them is a change
   a user gets and is worth a release: `fix(deps)`. The stefgo release workflow
   refuses a release whose `.release/next.md` is empty, though, so a postUpgradeTask
@@ -100,24 +110,33 @@ workflow in each repository.
   would hold everything else back. The development group is committed as
   `chore(deps)`, since it mixes action updates with the rest.
 
+### The lock file refresh
+
+Renovate fixes a vulnerability only in a dependency a `package.json` names; one
+that comes in through another package (`cross-spawn` through a build tool,
+`postcss-selector-parser` through `tailwindcss`) is fixed by nothing else. So the
+lock files of every repository are refreshed every Monday (`lockFileMaintenance`),
+merged like any other pull request once it is green. The refresh takes the newest
+version every range allows, so such a fix arrives within a week. It cannot apply
+the three-day wait of `minimumReleaseAge`. The schedule is set to `on monday`
+because the default (`before 4am on monday`) never meets the runner's noon run.
+
+It is a `chore(deps)`, not part of the runtime rule: refreshed locks every week
+would otherwise cut a patch release of every project every week, most of them
+for a build tool. An update of a runtime dependency a `package.json` names,
+security update or not, is still a `fix(deps)`. A vulnerability whose fix no
+range allows stays open and shows in the overview, where it needs an `overrides`
+entry or a major update by hand.
+
 ### The React projects (`react.json`)
 
 dns-provider-manager and its siblings are npm workspaces that ship a container
-image, and they share two more rules:
+image, and they share one more rule:
 
 - **Updates go to `dev`**, not `main` (`baseBranchPatterns`). `dev` takes every
   change first; a push there builds the developer image and runs its smoke test,
   so a bad update breaks that image instead of the released one. Renovate still
   reads the repository's config from the default branch.
-- **The lock file is refreshed every Monday** (`lockFileMaintenance`), merged
-  like any other pull request once it is green. Renovate fixes a vulnerability
-  only in a dependency a `package.json` names; one that comes in through another
-  package (`postcss-selector-parser` through `tailwindcss`) is fixed by nothing
-  else, as Dependabot did. The refresh takes the newest version every range
-  allows, so such a fix arrives within a week. It cannot apply the three-day
-  wait of `minimumReleaseAge`. The schedule is set to `on monday` because the
-  default (`before 4am on monday`) never meets the runner's noon run. Like any
-  runtime update it is a `fix(deps)` and leaves a line in `.release/next.md`.
 
 #### From dev to main
 
@@ -145,6 +164,28 @@ in the applications it builds the rolling `:main` image. A run by hand with
 Everything else comes from `default.json`. The `@stefgo/*` packages they install
 from GitHub Packages are reached through the runner (see below).
 
+## The overview
+
+`scripts/overview.mjs` keeps one issue in this repository, **Dependency
+Overview**, pinned. It runs after every run of the runner (`overview.yml`, on
+`workflow_run`) and covers every repository the app is installed on, connected
+or not: a repository without a renovate config shows its alerts only.
+
+- **Needs you** at the top lists only what Renovate does not settle by itself: a
+  red pull request of the bot, one that is merged by hand (Python, Node), one
+  without any check (Renovate never merges it), a dashboard section that waits
+  for a decision or reports an error, an alert without a fix, an alert with a fix
+  still open after a week (the lock file refresh had its chance), alerts that are
+  turned off, and a repository that could not be read.
+- **Repositories** below: the open alerts by severity, the bot's pull requests
+  and their checks, and what the Dependency Dashboard holds, each linked.
+- What is **new** in *Needs you* since the last run is posted as a comment that
+  names the owner, so it notifies. The rest of the issue changes quietly; the
+  keys of the last run are kept in a comment at its top.
+
+A repository that cannot be read shows in the issue and turns the run red.
+Edits to the issue are overwritten; a closed one is replaced by a new one on the next run.
+
 ## Connecting a repository
 
 1. Add the repository to the GitHub App's installation
@@ -161,6 +202,14 @@ from GitHub Packages are reached through the runner (see below).
 4. Add the repository to `CONNECTED_REPOSITORIES` in the workflow and to the
    options of its input `repository` (a test compares the two), and a React
    project to `PROMOTE_REPOSITORIES` as well.
+5. Turn on *Dependabot alerts* and leave *Dependabot security updates* off
+   (see [Setup of the runner](#setup-of-the-runner)).
+
+Renovate merges only what a check has passed: a repository whose pull requests
+start no workflow gets its updates proposed, never merged, and they show in the
+overview. A repository with a `dev` branch that is not a React project names
+`baseBranchPatterns: ["dev"]` in its own config and brings `dev` on to `main` by
+hand, as before.
 
 A repository without a renovate config is skipped, so removing the file
 disconnects it.
@@ -171,7 +220,8 @@ The runner authenticates as a GitHub App, not with `GITHUB_TOKEN`: pull requests
 opened with `GITHUB_TOKEN` start no workflows, so their checks would never run.
 
 - **App permissions** (repository): Contents, Pull requests, Issues, Workflows and
-  Commit statuses read & write; Checks, Dependabot alerts and Metadata read. No
+  Commit statuses read & write; Checks, Dependabot alerts and Metadata read. The
+  overview asks for a token with only the reading ones and Issues. No
   webhook. Without *Dependabot alerts* Renovate cannot see a vulnerability and
   opens no security update. Without write access to *Commit statuses* it cannot
   set the status `minimumReleaseAge` brings: it pushes the branch, stops with

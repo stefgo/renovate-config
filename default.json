@@ -11,6 +11,20 @@
   "pre-commit": {
     "enabled": true
   },
+  "lockFileMaintenance": {
+    "description": "Every Monday, in every repository. A vulnerability in a package that only the lock file names (cross-spawn through a build tool) is fixed by nothing else: Renovate raises a dependency a package file names, not one that comes in through another package. chore, like any other npm update: a refresh cuts no release. On Monday, not the default before 4am, which never meets the runner's noon run.",
+    "enabled": true,
+    "schedule": ["on monday"]
+  },
+  "vulnerabilityAlerts": {
+    "description": "Security updates. Renovate's defaults already open them at once, outside the Monday window and without the three-day wait; the label makes them easy to find.",
+    "labels": ["security"]
+  },
+  "osvVulnerabilityAlerts": true,
+  "dependencyDashboard": {
+    "description": "The dashboard lists the open vulnerabilities of the dependencies it knows, so a fix that is still missing shows there and in the overview (see scripts/overview.mjs).",
+    "osvVulnerabilitySummary": "unresolved"
+  },
   "packageRules": [
     {
       "description": "Action updates are CI changes, as they were with Dependabot.",
@@ -31,8 +45,8 @@
       "semanticCommitType": "chore"
     },
     {
-      "description": "The running system: npm dependencies (not devDependencies) -- what an image keeps after npm prune --omit=dev and what a card bundles --, the base images of the shipped Dockerfiles (not *.dev) and the lock file refresh. fix(deps), so bump auto releases it as a patch, and noted in .release/next.md, because a release with nothing written there is refused. See scripts/release-note.mjs.",
-      "matchJsonata": ["(manager = 'npm' and depType = 'dependencies') or (manager = 'dockerfile' and $not($contains(packageFile, '.dev'))) or updateType = 'lockFileMaintenance'"],
+      "description": "The running system: npm dependencies (not devDependencies) -- what an image keeps after npm prune --omit=dev and what a card bundles --, the base images of the shipped Dockerfiles (not *.dev). fix(deps), so bump auto releases it as a patch, and noted in .release/next.md, because a release with nothing written there is refused. See scripts/release-note.mjs.",
+      "matchJsonata": ["(manager = 'npm' and depType = 'dependencies') or (manager = 'dockerfile' and $not($contains(packageFile, '.dev')))"],
       "semanticCommitType": "fix",
       "semanticCommitScope": "deps",
       "postUpgradeTasks": {
@@ -44,7 +58,7 @@
     },
     {
       "description": "The minor and patch updates of the running system travel in a group of their own: it is a fix and writes the notes, the development group does neither. Same condition as the rule above; the Python and Node versions stay out for the same reason as there.",
-      "matchJsonata": ["(manager = 'npm' and depType = 'dependencies') or (manager = 'dockerfile' and $not($contains(packageFile, '.dev'))) or updateType = 'lockFileMaintenance'"],
+      "matchJsonata": ["(manager = 'npm' and depType = 'dependencies') or (manager = 'dockerfile' and $not($contains(packageFile, '.dev')))"],
       "matchUpdateTypes": ["minor", "patch"],
       "matchDepNames": ["!python", "!node"],
       "groupName": "runtime dependencies",
