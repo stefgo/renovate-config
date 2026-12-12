@@ -36,7 +36,6 @@ on:
           - stefgo/js-template-engine
           - stefgo/shutdown-notifier
           - stefgo/samba-ad
-          - stefgo/keepalived
         default: all
       step:
         description: "Which step (all: open, merge and promote in turn, for a single repository)"
@@ -87,8 +86,7 @@ env:
       "stefgo/my-banking-manager",
       "stefgo/js-template-engine",
       "stefgo/shutdown-notifier",
-      "stefgo/samba-ad",
-      "stefgo/keepalived"
+      "stefgo/samba-ad"
     ]
   # The repositories that extend react.json and so take updates on dev.
   PROMOTE_REPOSITORIES: >-
