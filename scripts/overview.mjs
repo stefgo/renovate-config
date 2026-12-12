@@ -8,9 +8,10 @@
 // What Renovate handles on its own is only counted. What waits for a human is
 // listed at the top under "Needs you": a red pull request, one that is merged by
 // hand, one without checks (Renovate never merges it), an error or a decision in
-// a dashboard, an alert without a fix, or one Renovate has not fixed within a
-// week. An item that was not there on the last run is posted as a comment as
-// well, so it notifies; the rest of the issue changes quietly.
+// a dashboard, an alert without a fix, one Renovate has not fixed within a
+// week, or a tag the projects use that the default branch is ahead of. An item
+// that was not there on the last run is posted as a comment as well, so it
+// notifies; the rest of the issue changes quietly.
 //
 // Runs in .github/workflows/overview.yml after every run of Renovate, when the
 // dashboards are fresh. Plain Node, nothing to install.
@@ -126,8 +127,19 @@ export async function dashboard(api, repo, bot) {
     return issue && { number: issue.number, url: issue.html_url, sections: sections(issue.body ?? "") };
 }
 
-// Every repository, whatever becomes of the others.
-export async function collect(api, repos, bot, now) {
+// How far the default branch is ahead of a tag that is moved by hand, such as
+// v1 of release-workflows: what is merged there reaches the projects only once
+// the tag follows. { tag, branch, ahead, subjects }.
+export async function tagLag(api, repo, tag) {
+    const { default_branch: branch } = await api("GET", `/repos/${repo}`);
+    const compare = await api("GET", `/repos/${repo}/compare/${encodeURIComponent(tag)}...${encodeURIComponent(branch)}`);
+    const subjects = (compare.commits ?? []).map((commit) => commit.commit.message.split("\n")[0]);
+    return { tag, branch, ahead: compare.ahead_by, subjects };
+}
+
+// Every repository, whatever becomes of the others. tags names, per
+// repository, a tag that is moved by hand.
+export async function collect(api, repos, bot, now, tags = {}) {
     const results = [];
     for (const repo of repos) {
         try {
@@ -136,6 +148,7 @@ export async function collect(api, repos, bot, now) {
                 alerts: await alerts(api, repo, now),
                 pulls: await pulls(api, repo, bot),
                 dashboard: await dashboard(api, repo, bot),
+                lag: tags[repo] ? await tagLag(api, repo, tags[repo]) : undefined,
             });
         } catch (error) {
             results.push({ repo, error: error.message });
@@ -148,11 +161,21 @@ export async function collect(api, repos, bot, now) {
 // new; one item may stand for several alerts.
 export function needsYou(results) {
     const items = [];
-    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board } of results) {
+    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag } of results) {
         const link = `[${short(repo)}](${url(repo)})`;
         if (error) {
             items.push({ keys: [`error:${repo}`], text: `${link}: could not be read — ${cell(error).slice(0, 200)}` });
             continue;
+        }
+        // One key per tag, not per commit: it notifies when the tag starts to lag,
+        // not again for every merge after that.
+        if (lag?.ahead > 0) {
+            const shown = lag.subjects.slice(-3).map((subject) => `"${cell(subject)}"`);
+            const more = lag.ahead > shown.length ? ` and ${lag.ahead - shown.length} more` : "";
+            items.push({
+                keys: [`tag:${repo}:${lag.tag}`],
+                text: `[${short(repo)}](${url(repo, `/compare/${lag.tag}...${lag.branch}`)}): ${lag.branch} is ${lag.ahead} commit(s) ahead of \`${lag.tag}\`, which the projects use — ${shown.join(", ")}${more}. Move it with \`git tag -f ${lag.tag} && git push -f origin ${lag.tag}\` once every project can take it.`,
+            });
         }
         if (found.disabled) {
             items.push({ keys: [`alerts-off:${repo}`], text: `${link}: Dependabot alerts are off ([turn on](${url(repo, "/settings/security_analysis")}))` });
@@ -274,14 +297,14 @@ export async function publish(api, home, issue, body, fresh, mention) {
 }
 
 async function main() {
-    const { OVERVIEW_TOKEN, OVERVIEW_BOT, OVERVIEW_REPOSITORY, OVERVIEW_MENTION, OVERVIEW_RUN_URL, GITHUB_STEP_SUMMARY } = process.env;
+    const { OVERVIEW_TOKEN, OVERVIEW_BOT, OVERVIEW_REPOSITORY, OVERVIEW_MENTION, OVERVIEW_RUN_URL, OVERVIEW_TAGS, GITHUB_STEP_SUMMARY } = process.env;
     if (!OVERVIEW_TOKEN || !OVERVIEW_BOT || !OVERVIEW_REPOSITORY) {
         throw new Error("OVERVIEW_TOKEN, OVERVIEW_BOT and OVERVIEW_REPOSITORY have to be set");
     }
     const api = githubApi(OVERVIEW_TOKEN);
     const now = Date.now();
     const repos = await installedRepositories(api);
-    const results = await collect(api, repos, OVERVIEW_BOT, now);
+    const results = await collect(api, repos, OVERVIEW_BOT, now, JSON.parse(OVERVIEW_TAGS || "{}"));
     const items = needsYou(results);
     const body = render(results, items, { bot: OVERVIEW_BOT, now, runUrl: OVERVIEW_RUN_URL });
     const existing = await findIssue(api, OVERVIEW_REPOSITORY, OVERVIEW_BOT);
