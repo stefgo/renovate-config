@@ -181,12 +181,18 @@ or not: a repository without a renovate config shows its alerts only.
   without any check (Renovate never merges it), a dashboard section that waits
   for a decision or reports an error, an alert without a fix, an alert with a fix
   still open after a week (the lock file refresh had its chance), alerts that are
-  turned off, and a repository that could not be read.
+  turned off, a repository that could not be read, and a tag the projects use
+  that its default branch is ahead of.
 - **Repositories** below: the open alerts by severity, the bot's pull requests
   and their checks, and what the Dependency Dashboard holds, each linked.
 - What is **new** in *Needs you* since the last run is posted as a comment that
   names the owner, so it notifies. The rest of the issue changes quietly; the
   keys of the last run are kept in a comment at its top.
+
+The tags are named in `OVERVIEW_TAGS` in `overview.yml`: today `v1` of
+release-workflows. The projects call its workflows `@v1`, and the tag is moved by
+hand, so what Renovate merges there reaches them only once it is moved. The item
+comes once, when the tag starts to lag, and lists the newest commits.
 
 A repository that cannot be read shows in the issue and turns the run red.
 Edits to the issue are overwritten; a closed one is replaced by a new one on the next run.

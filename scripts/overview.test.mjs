@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { STALE_DAYS, TITLE, alerts, collect, needsYou, newItems, previousKeys, publish, pulls, render, sections, state } from "./overview.mjs";
+import { STALE_DAYS, TITLE, alerts, collect, needsYou, newItems, previousKeys, publish, pulls, render, sections, state, tagLag } from "./overview.mjs";
 
 const BOT = "stefgo-renovate[bot]";
 const REPO = "stefgo/example";
@@ -48,7 +48,7 @@ const DASHBOARD_BODY = [
 
 // A repository as the API shows it. runs: the check runs of every head.
 function fakeApi(state = {}) {
-    const { alertList = [], pullList = [], runs = [run("success")], statuses = [], issues = [], disabled, fail, home = [] } = state;
+    const { alertList = [], pullList = [], runs = [run("success")], statuses = [], issues = [], disabled, fail, home = [], ahead = [] } = state;
     const calls = [];
     const api = async (method, path, body) => {
         calls.push({ method, path, body });
@@ -64,6 +64,8 @@ function fakeApi(state = {}) {
         if (path.includes("/status")) return { statuses: slice(statuses) };
         if (path.includes("/pulls?")) return slice(pullList);
         if (path.startsWith(`/repos/${HOME}/issues?`)) return slice(home);
+        if (path === `/repos/${REPO}`) return { default_branch: "main" };
+        if (path.includes("/compare/")) return { ahead_by: ahead.length, commits: ahead.map((message) => ({ commit: { message } })) };
         if (path.includes("/issues?")) return slice(issues);
         throw new Error(`unexpected ${method} ${path}`);
     };
@@ -136,6 +138,28 @@ describe("collect", () => {
     });
 });
 
+describe("tagLag", () => {
+    it("compares the tag with the default branch", async () => {
+        const { api, calls } = fakeApi({ ahead: ["fix(deps): update undici\n\nbody", "ci: Bump checkout"] });
+        assert.deepEqual(await tagLag(api, REPO, "v1"), {
+            tag: "v1",
+            branch: "main",
+            ahead: 2,
+            subjects: ["fix(deps): update undici", "ci: Bump checkout"],
+        });
+        assert.ok(calls.some(({ path }) => path === `/repos/${REPO}/compare/v1...main`));
+    });
+
+    it("is read only for the repositories that name a tag", async () => {
+        const { api, calls } = fakeApi({ ahead: ["a"] });
+        const [plain] = await collect(api, [REPO], BOT, NOW);
+        assert.equal(plain.lag, undefined);
+        assert.ok(!calls.some(({ path }) => path.includes("/compare/")));
+        const [tagged] = await collect(api, [REPO], BOT, NOW, { [REPO]: "v1" });
+        assert.equal(tagged.lag.ahead, 1);
+    });
+});
+
 describe("needsYou", () => {
     const result = (overrides = {}) => ({
         repo: REPO,
@@ -174,6 +198,14 @@ describe("needsYou", () => {
         const items = needsYou([result({ alerts: { counts: {}, open } })]);
         assert.deepEqual(items[0].keys, [`alert:${REPO}:2`, `alert:${REPO}:3`]);
         assert.match(items[0].text, /b \(low, no fix yet\), c \(medium, 7 days\)/);
+    });
+
+    it("lists a tag the default branch is ahead of, under one key", () => {
+        const lag = { tag: "v1", branch: "main", ahead: 4, subjects: ["a", "b", "c", "d"] };
+        const [item] = needsYou([result({ lag })]);
+        assert.deepEqual(item.keys, [`tag:${REPO}:v1`]);
+        assert.match(item.text, /compare\/v1\.\.\.main\): main is 4 commit\(s\) ahead of `v1`.*"b", "c", "d" and 1 more\. Move it with `git tag -f v1/);
+        assert.deepEqual(needsYou([result({ lag: { ...lag, ahead: 0, subjects: [] } })]), []);
     });
 
     it("lists alerts that are off and repositories that cannot be read", () => {
