@@ -33,6 +33,10 @@ on:
           - stefgo/proxmox-backup-client-manager
           - stefgo/react-ui-components
           - stefgo/my-banking-manager
+          - stefgo/js-template-engine
+          - stefgo/shutdown-notifier
+          - stefgo/samba-ad
+          - stefgo/keepalived
         default: all
       step:
         description: "Which step (all: open, merge and promote in turn, for a single repository)"
@@ -80,7 +84,11 @@ env:
       "stefgo/samba-ad-manager",
       "stefgo/proxmox-backup-client-manager",
       "stefgo/react-ui-components",
-      "stefgo/my-banking-manager"
+      "stefgo/my-banking-manager",
+      "stefgo/js-template-engine",
+      "stefgo/shutdown-notifier",
+      "stefgo/samba-ad",
+      "stefgo/keepalived"
     ]
   # The repositories that extend react.json and so take updates on dev.
   PROMOTE_REPOSITORIES: >-
