@@ -2,5 +2,12 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "The React projects: npm workspaces, a container image and a dev branch that takes every change first (the lock file refresh comes from default.json). See README.md.",
   "extends": ["github>stefgo/renovate-config"],
-  "baseBranchPatterns": ["dev"]
+  "baseBranchPatterns": ["dev"],
+  "packageRules": [
+    {
+      "description": "Tailwind CSS 4 is a migration, not an update: the PostCSS plugin moved to @tailwindcss/postcss, the configuration moves into the CSS and classes were renamed. All the projects and react-ui-components are on 3, and the build fails on 4. Held below 4 until they are moved, react-ui-components first; minor and patch updates of 3 still arrive.",
+      "matchPackageNames": ["tailwindcss"],
+      "allowedVersions": "<4"
+    }
+  ]
 }
