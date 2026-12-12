@@ -131,12 +131,17 @@ entry or a major update by hand.
 ### The React projects (`react.json`)
 
 dns-provider-manager and its siblings are npm workspaces that ship a container
-image, and they share one more rule:
+image, and they share two more rules:
 
 - **Updates go to `dev`**, not `main` (`baseBranchPatterns`). `dev` takes every
   change first; a push there builds the developer image and runs its smoke test,
   so a bad update breaks that image instead of the released one. Renovate still
   reads the repository's config from the default branch.
+- **Tailwind CSS stays below 4** (`allowedVersions`). Version 4 is a migration,
+  not an update: the PostCSS plugin moved to `@tailwindcss/postcss`, the
+  configuration moves into the CSS and classes were renamed, so the build of
+  every project fails on it. Minor and patch updates of 3 still arrive. The hold
+  comes off once the projects are moved, `react-ui-components` first.
 
 #### From dev to main
 
