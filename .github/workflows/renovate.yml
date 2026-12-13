@@ -242,6 +242,13 @@ jobs:
       contents: read
       actions: write
     steps:
+      # Before anything else: the default of repository is all.
+      - name: Check the repository
+        if: ${{ inputs.repository == 'all' }}
+        run: |
+          echo "::error title=Choose a repository::The step all works on a single repository: choose one under 'Only this repository'."
+          exit 1
+
       # Reads the pull requests and checks of the repository, nothing more. It is
       # valid for an hour, which is what the limit of the script comes from.
       - name: Create app token

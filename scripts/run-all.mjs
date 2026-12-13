@@ -164,7 +164,11 @@ async function main() {
     for (const name of ["TOKEN", "DISPATCH_TOKEN", "BOT", "REPOSITORY"]) {
         if (!env[`RUN_ALL_${name}`]) throw new Error(`RUN_ALL_${name} has to be set`);
     }
-    if (repo === "all") throw new Error("The step all works on a single repository: choose one.");
+    if (repo === "all") {
+        console.error("The step all works on a single repository: choose one.");
+        process.exitCode = 1;
+        return;
+    }
 
     const dryRun = env.RUN_ALL_DRY_RUN === "true";
     const report = { steps: [], rounds: 0, open: [] };
