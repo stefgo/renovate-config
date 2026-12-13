@@ -71,7 +71,7 @@ export async function checks(api, repo, sha) {
 
 // Why the commit may not go to main, or undefined. No check at all is a reason
 // too: a commit nothing has looked at is not green.
-async function notGreen(api, repo, sha) {
+export async function notGreen(api, repo, sha) {
     const { failed, pending, succeeded } = await checks(api, repo, sha);
     if (failed.length) return `red: ${[...new Set(failed)].join(", ")}`;
     if (pending.length) return `still running: ${[...new Set(pending)].join(", ")}`;

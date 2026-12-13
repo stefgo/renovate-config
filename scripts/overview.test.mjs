@@ -1,6 +1,22 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { STALE_DAYS, TITLE, alerts, collect, needsYou, newItems, previousKeys, publish, pulls, render, sections, state, tagLag } from "./overview.mjs";
+import {
+    STALE_DAYS,
+    TITLE,
+    alerts,
+    collect,
+    needsYou,
+    newItems,
+    previousKeys,
+    publish,
+    pulls,
+    releaseCell,
+    releaseState,
+    render,
+    sections,
+    state,
+    tagLag,
+} from "./overview.mjs";
 
 const BOT = "stefgo-renovate[bot]";
 const REPO = "stefgo/example";
@@ -48,12 +64,18 @@ const DASHBOARD_BODY = [
 
 // A repository as the API shows it. runs: the check runs of every head.
 function fakeApi(state = {}) {
-    const { alertList = [], pullList = [], runs = [run("success")], statuses = [], issues = [], disabled, fail, home = [], ahead = [] } = state;
+    const { alertList = [], pullList = [], runs = [run("success")], statuses = [], issues = [], disabled, fail, home = [], ahead = [], latest, releaseRuns } = state;
     const calls = [];
     const api = async (method, path, body) => {
         calls.push({ method, path, body });
         if (fail && path.startsWith(`/repos/${fail}/`)) throw new Error("GET: 404 Not Found");
         if (method !== "GET") return { number: 9, node_id: "I_9", html_url: `https://github.com/${HOME}/issues/9` };
+        // No release unless one is named.
+        if (path.endsWith("/releases/latest")) {
+            if (!latest) throw new Error(`GET ${path}: 404 {"message":"Not Found"}`);
+            return { tag_name: latest, html_url: `https://github.com/${REPO}/releases/tag/${latest}` };
+        }
+        if (path.includes("/actions/workflows/release.yml/runs")) return { workflow_runs: releaseRuns ?? [] };
         if (path.includes("/dependabot/alerts")) {
             if (disabled) throw new Error(`GET ${path}: 403 {"message":"Dependabot alerts are disabled for this repository."}`);
             return alertList;
@@ -160,6 +182,78 @@ describe("tagLag", () => {
     });
 });
 
+describe("releaseState", () => {
+    const releaseRun = (id, conclusion, login = BOT) => ({ id, status: "completed", conclusion, triggering_actor: { login }, html_url: `https://github.com/${REPO}/actions/runs/${id}` });
+
+    it("counts what waits since the last release of a project released by hand", async () => {
+        const { api } = fakeApi({ latest: "v1.0.0", ahead: ["fix(deps): update fastify (#3)", "chore(deps): update vite (#4)"] });
+        assert.deepEqual(await releaseState(api, REPO, BOT, false), {
+            auto: false,
+            tag: "v1.0.0",
+            url: `https://github.com/${REPO}/releases/tag/v1.0.0`,
+            ahead: 2,
+            fixes: 1,
+        });
+    });
+
+    it("is empty for a project without a release", async () => {
+        assert.deepEqual(await releaseState(fakeApi().api, REPO, BOT, false), { auto: false });
+    });
+
+    it("tells a failed release the runner started, until a newer one ends", async () => {
+        const failing = fakeApi({ latest: "v1.0.0", releaseRuns: [releaseRun(7, "failure"), releaseRun(6, "success")] });
+        const state1 = await releaseState(failing.api, REPO, BOT, true, failing.api);
+        assert.equal(state1.action, "none");
+        assert.deepEqual(state1.failed, { id: 7, url: `https://github.com/${REPO}/actions/runs/7` });
+        assert.equal(state1.unreadable, false);
+
+        const settled = fakeApi({ latest: "v1.0.0", releaseRuns: [releaseRun(8, "success", "stefgo"), releaseRun(7, "failure")] });
+        assert.equal((await releaseState(settled.api, REPO, BOT, true, settled.api)).failed, undefined);
+
+        const byHand = fakeApi({ latest: "v1.0.0", releaseRuns: [releaseRun(9, "failure", "stefgo")] });
+        assert.equal((await releaseState(byHand.api, REPO, BOT, true, byHand.api)).failed, undefined);
+    });
+
+    it("says when the release runs cannot be read", async () => {
+        const { api, calls } = fakeApi({ latest: "v1.0.0" });
+        const found = await releaseState(api, REPO, BOT, true, undefined);
+        assert.equal(found.unreadable, true);
+        assert.ok(!calls.some(({ path }) => path.includes("/actions/")));
+    });
+
+    it("is collected for every repository", async () => {
+        const { api } = fakeApi({ latest: "v2.1.0" });
+        const [result] = await collect(api, [REPO], BOT, NOW, {}, { auto: [REPO], runsApi: api });
+        assert.equal(result.release.tag, "v2.1.0");
+        assert.equal(result.release.auto, true);
+    });
+});
+
+describe("releaseCell", () => {
+    const base = { tag: "v1.0.0", url: "https://r", ahead: 3, fixes: 2 };
+    const compare = `[2 fix(deps)](https://github.com/${REPO}/compare/v1.0.0...main)`;
+    const show = (release) => releaseCell(REPO, release, NOW);
+
+    it("names a release by hand", () => {
+        assert.equal(show(undefined), "no release");
+        assert.equal(show({ auto: false }), "no release");
+        assert.equal(show({ ...base, auto: false }), `[v1.0.0](https://r) · ${compare}, by hand`);
+        assert.equal(show({ ...base, auto: false, fixes: 0 }), "[v1.0.0](https://r) · nothing to release");
+        assert.equal(show({ ...base, auto: false, ahead: 0, fixes: 0 }), "[v1.0.0](https://r) · up to date");
+    });
+
+    it("names the day of a release the runner starts", () => {
+        // NOW is Saturday 12.12.2026.
+        assert.equal(show({ ...base, auto: true, action: "release", next: "v1.0.1" }), `[v1.0.0](https://r) · ${compare} → v1.0.1 on Thu 17.12.`);
+    });
+
+    it("gives the reason it is held, and a failed release", () => {
+        const held = { ...base, auto: true, action: "hold", reason: "red: Lint", failed: { id: 7, url: "https://run" } };
+        assert.equal(show(held), `[v1.0.0](https://r) · ${compare}, held: red: Lint · [last release failed](https://run)`);
+        assert.equal(show({ ...base, auto: true, action: "none", ahead: 0, fixes: 0 }), "[v1.0.0](https://r) · up to date");
+    });
+});
+
 describe("needsYou", () => {
     const result = (overrides = {}) => ({
         repo: REPO,
@@ -208,6 +302,24 @@ describe("needsYou", () => {
         assert.deepEqual(needsYou([result({ lag: { ...lag, ahead: 0, subjects: [] } })]), []);
     });
 
+    it("lists a failed release per run and a held one per tag", () => {
+        const failed = { auto: true, action: "none", tag: "v1.0.0", failed: { id: 7, url: "https://run" }, unreadable: false };
+        const held = { auto: true, action: "hold", tag: "v1.0.0", fixes: 2, foreign: true, reason: '1 commit(s) not from x, first abc1234 "feat: y"', unreadable: false };
+        assert.deepEqual(keys([result({ release: failed })]), [`release-failed:${REPO}:7`]);
+        const [item] = needsYou([result({ release: held })]);
+        assert.deepEqual(item.keys, [`release-held:${REPO}:v1.0.0`]);
+        assert.match(item.text, /compare\/v1\.0\.0\.\.\.main\): 2 fix\(deps\) since v1\.0\.0 wait for a release the runner does not start — 1 commit/);
+        // Held for any other reason it settles by itself, and a project
+        // released by hand is never held.
+        assert.deepEqual(needsYou([result({ release: { ...held, foreign: undefined } }), result({ release: { ...held, auto: false } })]), []);
+    });
+
+    it("says once that the release runs cannot be read", () => {
+        const release = { auto: true, action: "none", tag: "v1.0.0", unreadable: true };
+        assert.deepEqual(keys([result({ release }), result({ repo: "stefgo/other", release })]), ["release-runs-unreadable"]);
+        assert.deepEqual(needsYou([result({ release: { ...release, auto: false } })]), []);
+    });
+
     it("lists alerts that are off and repositories that cannot be read", () => {
         assert.deepEqual(keys([result({ alerts: { disabled: true } }), { repo: "stefgo/broken", error: "GET: 404 | x" }]), [
             `alerts-off:${REPO}`,
@@ -228,6 +340,11 @@ describe("render and its keys", () => {
 
     it("says when nothing needs a human", () => {
         assert.match(render([], [], { bot: BOT, now: NOW }), /## Needs you\n\nNothing\./);
+    });
+
+    it("has a column for the release, in error rows too", () => {
+        assert.match(body, /\| Dependency Dashboard \| Release \|\n\|---\|---\|---\|---\|---\|/);
+        assert.match(body, /\| error \| error \| error \| error \|$/m);
     });
 
     it("finds what is new", () => {

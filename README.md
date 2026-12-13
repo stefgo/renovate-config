@@ -24,6 +24,9 @@ workflow in each repository.
   `ci(deps): …` (single action updates) or `chore(deps): …` and cuts no release.
 - **Brings `dev` on to `main`** in the React projects, once a day, while `dev` is
   ahead by green updates only (see [From dev to main](#from-dev-to-main)).
+- **Releases the updates** of the applications on Thursdays as a patch, when
+  `main` holds green `fix(deps)` of the bot alone since the last release (see
+  [Releases of dependency updates](#releases-of-dependency-updates)).
 - Opens a pull request for a **security update** right away, outside the Monday
   window, as soon as GitHub or [osv.dev](https://osv.dev) reports a vulnerable
   version of a dependency a package file names, labelled `security`.
@@ -46,6 +49,7 @@ workflow in each repository.
 | `react.json` | The preset of the React projects, on top of `default.json` |
 | `scripts/release-note.mjs` | Writes an update of the running system into the project's `.release/next.md` |
 | `scripts/promote.mjs` | Moves `main` of the React projects to `dev` |
+| `scripts/release.mjs` | Starts the patch release of a project whose `main` holds updates of the bot alone |
 | `scripts/run-all.mjs` | Takes one repository through all steps with a single start |
 | `scripts/overview.mjs` | Writes the Dependency Overview issue |
 | `.github/workflows/renovate.yml` | The runner, daily at noon and on demand |
@@ -169,6 +173,41 @@ in the applications it builds the rolling `:main` image. A run by hand with
 Everything else comes from `default.json`. The `@stefgo/*` packages they install
 from GitHub Packages are reached through the runner (see below).
 
+### Releases of dependency updates
+
+An update of the running system arrives as `fix(deps)` with its line in
+`.release/next.md`, so its release is ready but for someone to start it. On
+Thursdays (Europe/Berlin), right after `dev` to `main`, the run starts it:
+`scripts/release.mjs` starts the project's own `release.yml` on `main` with
+`bump: patch` — a bot's commit never raises more than the patch position. A
+project is released when all of this holds:
+
+- It has a stable release, and `main` holds at least one `fix(deps)` since.
+  `chore(deps)` and `ci(deps)` alone are no reason for a release.
+- Every commit since the release is the bot's, signed by GitHub, as for
+  [dev to main](#from-dev-to-main). Work of the maintainer — a feature, a fix, a
+  merge by hand — holds the project: such a release wants written notes and a
+  decision, and is started by hand (*Actions → Create Release*).
+- At least one check has succeeded on the newest commit of `main`, and none is
+  red, cancelled or still running.
+- `dev`, where there is one, has no commit that `main` does not have. The release
+  brings `dev` up to its commit only by fast forward; a `dev` ahead would be
+  left behind, and `dev` to `main` held from then on.
+- `.release/next.md` has a written part, or the release would be refused.
+- No release of the project is running.
+
+Otherwise nothing is started and the summary of the run says why; the overview
+shows the same in its column *Release*. Thursday takes most of a week's updates:
+Monday opens them, the runs after merge about one a run, and the run after a
+merge brings it on to `main`. A run by hand with `step: release` releases on any
+day, with `release_dry_run` it only lists what it would start.
+
+The projects are listed in `RELEASE_REPOSITORIES` in `renovate.yml` and once more
+in `overview.yml` (a test compares them): the applications with images. Not
+`react-ui-components` — each release of it is an update, and so a release, in
+every application — nor `js-template-engine`, which publishes to npm, nor the
+Home Assistant integrations, whose users are shown every release as an update.
+
 ## The overview
 
 `scripts/overview.mjs` keeps one issue in this repository, **Dependency
@@ -181,10 +220,16 @@ or not: a repository without a renovate config shows its alerts only.
   without any check (Renovate never merges it), a dashboard section that waits
   for a decision or reports an error, an alert without a fix, an alert with a fix
   still open after a week (the lock file refresh had its chance), alerts that are
-  turned off, a repository that could not be read, and a tag the projects use
-  that its default branch is ahead of.
+  turned off, a repository that could not be read, a tag the projects use
+  that its default branch is ahead of, a release the runner started that failed,
+  a project the runner releases whose `fix(deps)` wait behind work of the
+  maintainer (once per release tag), and an app that cannot read *Actions*.
 - **Repositories** below: the open alerts by severity, the bot's pull requests
-  and their checks, and what the Dependency Dashboard holds, each linked.
+  and their checks, what the Dependency Dashboard holds, and the **release**:
+  the last one and what waits since. For a project the runner releases it names
+  the version and the day (`v1.0.0 · 2 fix(deps) → v1.0.1 on Thu 17.12.`) or why
+  it is held; for the others `2 fix(deps), by hand`, `nothing to release` (only
+  `chore` and `ci`) or `up to date`.
 - What is **new** in *Needs you* since the last run is posted as a comment that
   names the owner, so it notifies. The rest of the issue changes quietly; the
   keys of the last run are kept in a comment at its top.
@@ -212,7 +257,8 @@ Edits to the issue are overwritten; a closed one is replaced by a new one on the
 3. Remove `.github/dependabot.yml` and any Dependabot merge workflow.
 4. Add the repository to `CONNECTED_REPOSITORIES` in the workflow and to the
    options of its input `repository` (a test compares the two), and a React
-   project to `PROMOTE_REPOSITORIES` as well.
+   project to `PROMOTE_REPOSITORIES` as well. A project the runner is to release
+   goes into `RELEASE_REPOSITORIES` and `OVERVIEW_RELEASE_REPOSITORIES`.
 5. Turn on *Dependabot alerts* and leave *Dependabot security updates* off
    (see [Setup of the runner](#setup-of-the-runner)).
 
@@ -230,12 +276,15 @@ disconnects it.
 The runner authenticates as a GitHub App, not with `GITHUB_TOKEN`: pull requests
 opened with `GITHUB_TOKEN` start no workflows, so their checks would never run.
 
-- **App permissions** (repository): Contents, Pull requests, Issues, Workflows and
-  Commit statuses read & write; Checks, Dependabot alerts and Metadata read. The
-  overview asks for a token with only the reading ones and Issues. No
-  webhook. Without *Dependabot alerts* Renovate cannot see a vulnerability and
-  opens no security update. Without write access to *Commit statuses* it cannot
-  set the status `minimumReleaseAge` brings: it pushes the branch, stops with
+- **App permissions** (repository): Contents, Pull requests, Issues, Workflows,
+  Commit statuses and Actions read & write; Checks, Dependabot alerts and
+  Metadata read. The overview asks for a token with only the reading ones and
+  Issues. Actions starts the releases and shows the overview whether one runs or
+  failed; without it the releases fail on Thursdays and the overview says so under
+  *Needs you*, the rest goes on. No webhook. Without *Dependabot alerts*
+  Renovate cannot see a vulnerability and opens no security update. Without
+  write access to *Commit statuses* it cannot set the status `minimumReleaseAge`
+  brings: it pushes the branch, stops with
   "Repository has changed during renovation" and never opens the pull request.
   Security updates do not wait and still arrive, so the gap is easy to miss.
 - **This repository:** variable `RENOVATE_CLIENT_ID` (the app's Client ID) and
@@ -266,10 +315,11 @@ one does. The inputs narrow it:
 
   | Step | What it does |
   |---|---|
-  | `default` | `dev` to `main`, then Renovate, as every day |
+  | `default` | `dev` to `main`, the releases on Thursdays, then Renovate, as every day |
   | `open` | Renovate opens and updates pull requests and merges none |
   | `merge` | Renovate without `dev` to `main`: merges what is green, and may open new pull requests |
   | `promote` | Only `dev` to `main` |
+  | `release` | Only the releases, on any day |
   | `all` | `open`, `merge` and `promote` in turn, see below |
 
 - **`ignore_schedule`** — open updates now instead of on Monday, and without
@@ -278,6 +328,7 @@ one does. The inputs narrow it:
   Dependency Dashboard issue instead; the next run opens them.
 - **`promote_dry_run`** — only show what `dev` to `main` would move. Renovate
   itself runs as usual and merges.
+- **`release_dry_run`** — only show which releases would be started.
 - **`logLevel`** — `debug` for the full log.
 
 ```bash

@@ -9,16 +9,21 @@
 // listed at the top under "Needs you": a red pull request, one that is merged by
 // hand, one without checks (Renovate never merges it), an error or a decision in
 // a dashboard, an alert without a fix, one Renovate has not fixed within a
-// week, or a tag the projects use that the default branch is ahead of. An item
-// that was not there on the last run is posted as a comment as well, so it
-// notifies; the rest of the issue changes quietly.
+// week, a tag the projects use that the default branch is ahead of, a release
+// the runner started that failed, or one it holds for work of the maintainer.
+// An item that was not there on the last run is posted as a comment as well, so
+// it notifies; the rest of the issue changes quietly.
+//
+// The column Release says per project what waits since its last release and
+// whether the runner releases it (scripts/release.mjs, same questions).
 //
 // Runs in .github/workflows/overview.yml after every run of Renovate, when the
 // dashboards are fresh. Plain Node, nothing to install.
 
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { cell, checks, githubApi } from "./promote.mjs";
+import { TO, cell, checks, githubApi } from "./promote.mjs";
+import { decide, lastRelease, nextReleaseDay, releaseRuns, since } from "./release.mjs";
 
 export const TITLE = "Dependency Overview";
 export const DASHBOARD = "Dependency Dashboard";
@@ -137,9 +142,30 @@ export async function tagLag(api, repo, tag) {
     return { tag, branch, ahead: compare.ahead_by, subjects };
 }
 
+// What waits since the last release: { auto, tag, url, ahead, fixes } and, for a
+// project the runner releases, its decision and a failed release it started.
+// runsApi reads the release runs; without it they are unknown (unreadable).
+export async function releaseState(api, repo, bot, auto, runsApi) {
+    if (!auto) {
+        const latest = await lastRelease(api, repo);
+        if (!latest) return { auto };
+        const { ahead, fixes } = await since(api, repo, latest.tag);
+        return { auto, ...latest, ahead, fixes };
+    }
+    const runs = runsApi ? await releaseRuns(runsApi, repo) : false;
+    const decision = await decide(api, repo, bot, { runs });
+    // The newest finished run, by whoever: a release by hand after a failed one
+    // settles it.
+    const last = (runs || []).find((run) => run.status === "completed");
+    const failed = last && last.triggering_actor?.login === bot && !["success", "skipped"].includes(last.conclusion);
+    return { auto, ...decision, failed: failed ? { id: last.id, url: last.html_url } : undefined, unreadable: !runsApi };
+}
+
 // Every repository, whatever becomes of the others. tags names, per
-// repository, a tag that is moved by hand.
-export async function collect(api, repos, bot, now, tags = {}) {
+// repository, a tag that is moved by hand; release.auto the projects the runner
+// releases, release.runsApi what reads their release runs.
+export async function collect(api, repos, bot, now, tags = {}, release = {}) {
+    const { auto = [], runsApi } = release;
     const results = [];
     for (const repo of repos) {
         try {
@@ -149,6 +175,7 @@ export async function collect(api, repos, bot, now, tags = {}) {
                 pulls: await pulls(api, repo, bot),
                 dashboard: await dashboard(api, repo, bot),
                 lag: tags[repo] ? await tagLag(api, repo, tags[repo]) : undefined,
+                release: await releaseState(api, repo, bot, auto.includes(repo), runsApi),
             });
         } catch (error) {
             results.push({ repo, error: error.message });
@@ -161,7 +188,7 @@ export async function collect(api, repos, bot, now, tags = {}) {
 // new; one item may stand for several alerts.
 export function needsYou(results) {
     const items = [];
-    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag } of results) {
+    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, release } of results) {
         const link = `[${short(repo)}](${url(repo)})`;
         if (error) {
             items.push({ keys: [`error:${repo}`], text: `${link}: could not be read — ${cell(error).slice(0, 200)}` });
@@ -179,6 +206,21 @@ export function needsYou(results) {
         }
         if (found.disabled) {
             items.push({ keys: [`alerts-off:${repo}`], text: `${link}: Dependabot alerts are off ([turn on](${url(repo, "/settings/security_analysis")}))` });
+        }
+        // One key per failed run, so that each failure notifies once.
+        if (release?.failed) {
+            items.push({
+                keys: [`release-failed:${repo}:${release.failed.id}`],
+                text: `[${short(repo)}](${release.failed.url}): the release the runner started failed`,
+            });
+        }
+        // One key per tag: it notifies when the release is first held, not again
+        // for every update that piles up behind it.
+        if (release?.auto && release.foreign) {
+            items.push({
+                keys: [`release-held:${repo}:${release.tag}`],
+                text: `[${short(repo)}](${url(repo, `/compare/${release.tag}...${TO}`)}): ${release.fixes} fix(deps) since ${release.tag} wait for a release the runner does not start — ${cell(release.reason)}. Release by hand (Actions → Create Release).`,
+            });
         }
         for (const pull of open) {
             const ref = `[${short(repo)}#${pull.number}](${pull.url}) ${cell(pull.title)}`;
@@ -199,6 +241,13 @@ export function needsYou(results) {
                 text: `[${short(repo)}](${url(repo, "/security/dependabot")}): ${left.length} alert(s) Renovate has not fixed — ${[...new Set(names)].join(", ")}`,
             });
         }
+    }
+    // Once, not per project: it is a permission of the app.
+    if (results.some(({ release }) => release?.auto && release.unreadable)) {
+        items.push({
+            keys: ["release-runs-unreadable"],
+            text: "The app cannot read Actions: the overview cannot see the release runs, and the runner cannot start a release. Give the app *Actions: Read and write* and accept the new permission in its installation.",
+        });
     }
     return items;
 }
@@ -226,12 +275,27 @@ function dashboardCell(board) {
     return `[#${board.number}](${board.url})${parts.length ? `: ${parts.join(", ")}` : ""}`;
 }
 
+// The last release and what waits since: released by the runner on its day,
+// held with the reason, or left to a release by hand.
+export function releaseCell(repo, release, now) {
+    if (!release?.tag) return "no release";
+    const parts = [`[${cell(release.tag)}](${release.url})`];
+    const waiting = release.fixes ? `[${release.fixes} fix(deps)](${url(repo, `/compare/${release.tag}...${TO}`)})` : "";
+    const quiet = release.ahead ? "nothing to release" : "up to date";
+    if (!release.auto) parts.push(waiting ? `${waiting}, by hand` : quiet);
+    else if (release.action === "release") parts.push(`${waiting} → ${release.next ?? "patch"} on ${nextReleaseDay(now)}`);
+    else if (release.action === "none") parts.push(quiet);
+    else parts.push(`${waiting ? `${waiting}, ` : ""}held: ${cell(release.reason)}`);
+    if (release.failed) parts.push(`[last release failed](${release.failed.url})`);
+    return parts.join(" · ");
+}
+
 export function render(results, items, { bot, now, runUrl }) {
     const keys = items.flatMap((item) => item.keys);
-    const rows = results.map(({ repo, error, alerts: found, pulls: open, dashboard: board }) => {
+    const rows = results.map(({ repo, error, alerts: found, pulls: open, dashboard: board, release }) => {
         const name = `[${short(repo)}](${url(repo)})`;
-        if (error) return `| ${name} | error | error | error |`;
-        return `| ${name} | ${alertCell(repo, found)} | ${pullCell(repo, open, bot)} | ${dashboardCell(board)} |`;
+        if (error) return `| ${name} | error | error | error | error |`;
+        return `| ${name} | ${alertCell(repo, found)} | ${pullCell(repo, open, bot)} | ${dashboardCell(board)} | ${releaseCell(repo, release, now)} |`;
     });
     const stamp = new Date(now).toISOString().slice(0, 16).replace("T", " ");
     return [
@@ -244,8 +308,8 @@ export function render(results, items, { bot, now, runUrl }) {
         "",
         "## Repositories",
         "",
-        "| Repository | Alerts (critical/high/medium/low) | Bot pull requests | Dependency Dashboard |",
-        "|---|---|---|---|",
+        "| Repository | Alerts (critical/high/medium/low) | Bot pull requests | Dependency Dashboard | Release |",
+        "|---|---|---|---|---|",
         ...rows,
         "",
     ].join("\n");
@@ -297,14 +361,21 @@ export async function publish(api, home, issue, body, fresh, mention) {
 }
 
 async function main() {
-    const { OVERVIEW_TOKEN, OVERVIEW_BOT, OVERVIEW_REPOSITORY, OVERVIEW_MENTION, OVERVIEW_RUN_URL, OVERVIEW_TAGS, GITHUB_STEP_SUMMARY } = process.env;
+    const { OVERVIEW_TOKEN, OVERVIEW_ACTIONS_TOKEN, OVERVIEW_BOT, OVERVIEW_REPOSITORY, OVERVIEW_MENTION, OVERVIEW_RUN_URL, OVERVIEW_TAGS, OVERVIEW_RELEASE_REPOSITORIES, GITHUB_STEP_SUMMARY } =
+        process.env;
     if (!OVERVIEW_TOKEN || !OVERVIEW_BOT || !OVERVIEW_REPOSITORY) {
         throw new Error("OVERVIEW_TOKEN, OVERVIEW_BOT and OVERVIEW_REPOSITORY have to be set");
     }
     const api = githubApi(OVERVIEW_TOKEN);
     const now = Date.now();
     const repos = await installedRepositories(api);
-    const results = await collect(api, repos, OVERVIEW_BOT, now, JSON.parse(OVERVIEW_TAGS || "{}"));
+    // The release runs come with a token of their own: an app without the
+    // Actions permission costs the overview this, not everything.
+    const release = {
+        auto: JSON.parse(OVERVIEW_RELEASE_REPOSITORIES || "[]"),
+        runsApi: OVERVIEW_ACTIONS_TOKEN ? githubApi(OVERVIEW_ACTIONS_TOKEN) : undefined,
+    };
+    const results = await collect(api, repos, OVERVIEW_BOT, now, JSON.parse(OVERVIEW_TAGS || "{}"), release);
     const items = needsYou(results);
     const body = render(results, items, { bot: OVERVIEW_BOT, now, runUrl: OVERVIEW_RUN_URL });
     const existing = await findIssue(api, OVERVIEW_REPOSITORY, OVERVIEW_BOT);

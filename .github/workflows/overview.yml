@@ -44,6 +44,19 @@ jobs:
           permission-statuses: read
           permission-vulnerability-alerts: read
 
+      # The release runs of the projects. A token of its own, allowed to fail:
+      # an app without the Actions permission costs the overview this column's
+      # run state, which it then reports, not the whole issue.
+      - name: Create app token for the release runs
+        id: actions
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.RENOVATE_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-actions: read
+
       - name: Checkout the script
         uses: actions/checkout@v7.0.1
         with:
@@ -58,6 +71,7 @@ jobs:
         run: node scripts/overview.mjs
         env:
           OVERVIEW_TOKEN: ${{ steps.app.outputs.token }}
+          OVERVIEW_ACTIONS_TOKEN: ${{ steps.actions.outputs.token }}
           OVERVIEW_BOT: ${{ steps.app.outputs.app-slug }}[bot]
           OVERVIEW_REPOSITORY: ${{ github.repository }}
           # Named in the comment on what is new, so that it notifies.
@@ -65,4 +79,14 @@ jobs:
           # Tags the projects use and that are moved by hand: the overview says
           # when the default branch is ahead of one.
           OVERVIEW_TAGS: '{"stefgo/release-workflows": "v1"}'
+          # RELEASE_REPOSITORIES of renovate.yml once more; a test compares them.
+          OVERVIEW_RELEASE_REPOSITORIES: >-
+            [
+              "stefgo/dns-provider-manager",
+              "stefgo/keepalived-status-monitor",
+              "stefgo/docker-instance-manager",
+              "stefgo/samba-ad-manager",
+              "stefgo/proxmox-backup-client-manager",
+              "stefgo/my-banking-manager"
+            ]
           OVERVIEW_RUN_URL: ${{ github.event.workflow_run.html_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}

@@ -1,13 +1,17 @@
-// renovate.yml names the repositories twice and the steps in two files, because
-// the options of an input cannot be read from anywhere.
+// renovate.yml names the repositories twice and the steps in two files, and
+// overview.yml names the released projects once more, because the options of an
+// input cannot be read from anywhere and the workflows share no variables.
 
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { RELEASE_DAY, TIME_ZONE } from "./release.mjs";
 import { STEPS } from "./run-all.mjs";
 
-const workflow = readFileSync(new URL("../.github/workflows/renovate.yml", import.meta.url), "utf8");
-const list = (name) => JSON.parse(new RegExp(`^  ${name}: >-\\n([\\s\\S]*?\\])\\n`, "m").exec(workflow)[1]);
+const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+const workflow = read("renovate.yml");
+const overview = read("overview.yml");
+const list = (name, text = workflow) => JSON.parse(new RegExp(`^ *${name}: >-\\n([\\s\\S]*?\\])\\n`, "m").exec(text)[1]);
 const connected = list("CONNECTED_REPOSITORIES");
 
 describe("renovate.yml", () => {
@@ -20,9 +24,19 @@ describe("renovate.yml", () => {
         assert.deepEqual(list("PROMOTE_REPOSITORIES").filter((repo) => !connected.includes(repo)), []);
     });
 
-    it("offers the steps that all starts", () => {
+    it("releases only connected repositories, the ones the overview names", () => {
+        const released = list("RELEASE_REPOSITORIES");
+        assert.deepEqual(released.filter((repo) => !connected.includes(repo)), []);
+        assert.deepEqual(list("OVERVIEW_RELEASE_REPOSITORIES", overview), released);
+    });
+
+    it("asks for the release day the script names", () => {
+        assert.ok(workflow.includes(`TZ=${TIME_ZONE} date +%A)" = "${RELEASE_DAY}"`));
+    });
+
+    it("offers the steps that all starts, and release", () => {
         const options = /^      step:\n[\s\S]*?options: \[(.+)\]/m.exec(workflow)[1].split(", ");
-        assert.deepEqual(options, ["default", ...STEPS, "all"]);
+        assert.deepEqual(options, ["default", ...STEPS, "release", "all"]);
     });
 
     it("hands on valid JSON in every combination of step and schedule", () => {

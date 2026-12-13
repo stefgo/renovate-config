@@ -8,6 +8,9 @@ name: Renovate
 # after its checks have turned green — so the Monday run opens the pull
 # requests and the Tuesday run merges the green ones. Run by hand to merge
 # sooner. Where updates go to dev, the run after that brings them on to main.
+# On Thursdays the run then starts a patch release in each project of
+# RELEASE_REPOSITORIES whose main holds green fix(deps) of the bot alone since
+# its last release (scripts/release.mjs).
 on:
   schedule:
     - cron: "0 12 * * *"
@@ -39,9 +42,9 @@ on:
           - stefgo/release-workflows
         default: all
       step:
-        description: "Which step (all: open, merge and promote in turn, for a single repository)"
+        description: "Which step (release: on any day; all: open, merge and promote in turn, for a single repository)"
         type: choice
-        options: [default, open, merge, promote, all]
+        options: [default, open, merge, promote, release, all]
         default: default
       ignore_schedule:
         description: Open updates now instead of on Monday
@@ -54,6 +57,10 @@ on:
         default: info
       promote_dry_run:
         description: "dev to main: only show what would be moved (Renovate itself runs as usual)"
+        type: boolean
+        default: false
+      release_dry_run:
+        description: "Releases: only show what would be released"
         type: boolean
         default: false
 
@@ -101,6 +108,20 @@ env:
       "stefgo/react-ui-components",
       "stefgo/my-banking-manager"
     ]
+  # The projects the runner releases, see scripts/release.mjs. The applications
+  # with images; not react-ui-components (each release of it is an update in
+  # every application), not js-template-engine (published to npm), not the HA
+  # integrations (each release is an update their users are shown). The same
+  # list is OVERVIEW_RELEASE_REPOSITORIES in overview.yml; a test compares them.
+  RELEASE_REPOSITORIES: >-
+    [
+      "stefgo/dns-provider-manager",
+      "stefgo/keepalived-status-monitor",
+      "stefgo/docker-instance-manager",
+      "stefgo/samba-ad-manager",
+      "stefgo/proxmox-backup-client-manager",
+      "stefgo/my-banking-manager"
+    ]
 
 jobs:
   # Before Renovate, not after it: the checks of what Renovate merges into dev
@@ -145,10 +166,70 @@ jobs:
           PROMOTE_DRY_RUN: ${{ inputs.promote_dry_run || false }}
           PROMOTE_ONLY: ${{ inputs.repository != 'all' && inputs.repository || '' }}
 
+  # After dev to main, so that main is what was just moved, and before Renovate,
+  # so that nothing is merged into dev while the releases are started.
+  release:
+    name: Releases
+    needs: promote
+    if: ${{ !cancelled() && (!inputs.step || inputs.step == 'default' || inputs.step == 'release') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # The day is asked before the token: a token with the Actions permission
+      # fails as long as the app does not have it, and only the release needs it.
+      - name: Is it the release day
+        id: day
+        env:
+          STEP: ${{ inputs.step }}
+        run: |
+          if [ "$STEP" = "release" ] || [ "$(TZ=Europe/Berlin date +%A)" = "Thursday" ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Releases are started on Thursdays (Europe/Berlin), or with the step release."
+          fi
+
+      # Actions to start release.yml in the projects and see whether one runs;
+      # the rest to read what waits on main since the last release.
+      - name: Create app token
+        if: steps.day.outputs.go
+        id: app
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.RENOVATE_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-actions: write
+          permission-checks: read
+          permission-contents: read
+          permission-statuses: read
+
+      - name: Checkout the script
+        if: steps.day.outputs.go
+        uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - if: steps.day.outputs.go
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+
+      - name: Start the releases
+        if: steps.day.outputs.go
+        run: node scripts/release.mjs
+        env:
+          RELEASE_TOKEN: ${{ steps.app.outputs.token }}
+          RELEASE_BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          RELEASE_DRY_RUN: ${{ inputs.release_dry_run || false }}
+          RELEASE_ONLY: ${{ inputs.repository != 'all' && inputs.repository || '' }}
+
   renovate:
     name: Renovate
-    # A repository that could not be promoted is no reason to stop the updates.
-    needs: promote
+    # A repository that could not be promoted or released is no reason to stop
+    # the updates.
+    needs: [promote, release]
     if: ${{ !cancelled() && (!inputs.step || contains(fromJSON('["default", "open", "merge"]'), inputs.step)) }}
     runs-on: ubuntu-latest
     permissions:
