@@ -138,7 +138,7 @@ jobs:
       # commit that changes a workflow file asks for it.
       - name: Create app token
         id: app
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
@@ -194,7 +194,7 @@ jobs:
       - name: Create app token
         if: steps.day.outputs.go
         id: app
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
@@ -243,7 +243,7 @@ jobs:
       # updates should not appear as the maintainer's own work.
       - name: Create app token
         id: app
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
@@ -271,7 +271,7 @@ jobs:
           persist-credentials: false
 
       - name: Run Renovate
-        uses: renovatebot/github-action@v48.0.3
+        uses: renovatebot/github-action@v48.0.4
         with:
           token: ${{ steps.app.outputs.token }}
           # /tmp:/tmp is the action's default and has to stay; the list is
@@ -334,7 +334,7 @@ jobs:
       # valid for an hour, which is what the limit of the script comes from.
       - name: Create app token
         id: app
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
