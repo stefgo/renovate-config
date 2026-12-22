@@ -39,6 +39,7 @@ on:
           - stefgo/js-template-engine
           - stefgo/shutdown-notifier
           - stefgo/samba-ad
+          - stefgo/vps-zeus
           - stefgo/release-workflows
         default: all
       step:
@@ -95,6 +96,7 @@ env:
       "stefgo/js-template-engine",
       "stefgo/shutdown-notifier",
       "stefgo/samba-ad",
+      "stefgo/vps-zeus",
       "stefgo/release-workflows"
     ]
   # The repositories that extend react.json and so take updates on dev.
