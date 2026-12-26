@@ -14,7 +14,9 @@ workflow in each repository.
 - **Merges** a pull request itself, squashed, on the first run after *every*
   check on it is green — usually Tuesday's. A red pull request stays open for a human, and so does an update of
   the Python or Node version — in a workflow, in `.nvmrc` or in a Dockerfile.
-- **Waits** three days before it takes an npm release. Security updates do not wait.
+- **Waits** three days before it takes a release of an npm or Python package, an action
+  or a pre-commit hook. Docker images and security updates do not wait.
+- **Pins** every action to a commit, with the version in a comment behind it.
 - **Covers** GitHub Actions, npm, Python requirements, pre-commit hooks and, in
   the React projects, Dockerfiles and Compose files.
 - **Makes an update of the running system releasable:** an npm `dependency`
@@ -91,10 +93,25 @@ workflow in each repository.
   a package's `engines` support, not the newest release, and a Node major in
   the image without the others is a project half moved. The pull request is
   opened and waits for a human.
-- `minimumReleaseAge: 3 days` for npm — a hijacked maintainer account publishes
+- `minimumReleaseAge: 3 days` for npm, Python packages, actions and pre-commit hooks — a hijacked maintainer account publishes
   a release that is usually found and pulled within hours. Three days keep it
   out at the cost of a slightly later update; with the Monday window most
-  releases are older than that anyway. Security updates ignore the wait.
+  releases are older than that anyway. Security updates ignore the wait. Docker
+  images do not wait: GHCR names no release date, and Renovate holds an update
+  without one for good.
+- Actions pinned to a commit (`helpers:pinGitHubActionDigestsToSemver`) — a tag can be
+  moved, and then foreign code runs at once, without a pull request. The full
+  version in the comment keeps the updates in the weekly group. Three stay on
+  their ref: `stefgo/**`, because moving `v1` is how the own workflows are
+  distributed, and `hacs/action` and `home-assistant/actions`, which only start a
+  container image that moves anyway. The first pin does not wait, it freezes
+  what runs already.
+- No automerge for another commit under the same version (`digest`) — somebody
+  moved a published tag. Renovate ages it by the date of the version, so the
+  wait does not keep it out; a human has to look.
+- The runner's Renovate is held at a full version (`renovate-version` in
+  `renovate.yml`, the same in `ci.yml`) — the action would start the moving image
+  `renovate:45`, which gets the app's token. `renovate.json` keeps it current.
 - Python held below 3.15 in the workflows — Home Assistant decides the Python
   its test package installs on, and on a Python it has left behind pip quietly
   resolves an old Home Assistant instead of failing. The bound moves when HA

@@ -276,6 +276,10 @@ jobs:
         uses: renovatebot/github-action@v48.0.4
         with:
           token: ${{ steps.app.outputs.token }}
+          # The image gets the app's token. The action's default is the moving
+          # tag 45; Renovate keeps this one current, after the three-day wait
+          # (customManagers in renovate.json).
+          renovate-version: "45.49.11"
           # /tmp:/tmp is the action's default and has to stay; the list is
           # separated by semicolons.
           docker-volumes: /tmp:/tmp;${{ github.workspace }}/scripts:/opt/renovate-config/scripts:ro

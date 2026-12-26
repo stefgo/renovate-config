@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Shared Renovate preset for the stefgo repositories. See README.md for why each setting is what it is.",
-  "extends": ["config:recommended", ":semanticCommits"],
+  "extends": ["config:recommended", ":semanticCommits", "helpers:pinGitHubActionDigestsToSemver"],
   "timezone": "Europe/Berlin",
   "schedule": ["on monday"],
   "automerge": true,
@@ -70,8 +70,8 @@
       "automerge": false
     },
     {
-      "description": "A compromised npm release is usually found and pulled within hours. Waiting three days keeps it out; security updates do not wait.",
-      "matchDatasources": ["npm"],
+      "description": "A compromised release is usually found and pulled within hours. Waiting three days keeps it out; security updates do not wait. github-tags covers the actions and the pre-commit hooks. Not docker: GHCR names no release date, and an update without one would be held for good.",
+      "matchDatasources": ["npm", "github-tags", "github-releases", "pypi"],
       "minimumReleaseAge": "3 days"
     },
     {
@@ -84,6 +84,24 @@
       "description": "Python test requirements are open ranges (>=) on purpose; an update inside the range needs no pull request.",
       "matchManagers": ["pip_requirements"],
       "rangeStrategy": "replace"
+    },
+    {
+      "description": "Actions are pinned to a commit (the preset in extends), except these: the own workflows are distributed by moving v1, and hacs/action and hassfest only start a container image that moves anyway.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["stefgo/**", "hacs/action", "home-assistant/actions"],
+      "pinDigests": false
+    },
+    {
+      "description": "The first pin freezes what runs already, so it does not wait: one action released within the last three days would hold back the pins of all the others.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["pinDigest"],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Another commit under the same version means that a published tag was moved. Renovate ages it by the date of the version, so the wait does not keep it out: merged by hand.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest"],
+      "automerge": false
     }
   ]
 }

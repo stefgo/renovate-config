@@ -1,4 +1,14 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["local>stefgo/renovate-config"]
+  "extends": ["local>stefgo/renovate-config"],
+  "customManagers": [
+    {
+      "description": "The Renovate version the runner starts and the check validates with.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/(renovate|ci)\\.yml$/"],
+      "matchStrings": ["renovate-version: \"(?<currentValue>[\\d.]+)\"", "--package renovate@(?<currentValue>[\\d.]+) "],
+      "depNameTemplate": "renovatebot/renovate",
+      "datasourceTemplate": "github-releases"
+    }
+  ]
 }

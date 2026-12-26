@@ -31,6 +31,7 @@ jobs:
       - name: Test the scripts
         run: node --test "scripts/*.test.mjs"
 
-      # The major the runner uses (renovatebot/github-action defaults to it).
+      # The version the runner uses (renovate-version in renovate.yml); a test
+      # compares them.
       - name: Validate the presets
-        run: npx --yes --package renovate@44 -- renovate-config-validator --strict default.json react.json renovate.json
+        run: npx --yes --package renovate@45.49.11 -- renovate-config-validator --strict default.json react.json renovate.json

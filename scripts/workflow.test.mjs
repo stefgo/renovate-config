@@ -12,6 +12,7 @@ const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, impo
 const workflow = read("renovate.yml");
 const overview = read("overview.yml");
 const list = (name, text = workflow) => JSON.parse(new RegExp(`^ *${name}: >-\\n([\\s\\S]*?\\])\\n`, "m").exec(text)[1]);
+const check = read("ci.yml");
 const connected = list("CONNECTED_REPOSITORIES");
 
 describe("renovate.yml", () => {
@@ -32,6 +33,11 @@ describe("renovate.yml", () => {
 
     it("asks for the release day the script names", () => {
         assert.ok(workflow.includes(`TZ=${TIME_ZONE} date +%A)" = "${RELEASE_DAY}"`));
+    });
+
+    it("runs the full Renovate version the check validates with", () => {
+        const version = /renovate-version: "(\d+\.\d+\.\d+)"/.exec(workflow)[1];
+        assert.equal(/--package renovate@(\S+) /.exec(check)[1], version);
     });
 
     it("offers the steps that all starts, and release", () => {
