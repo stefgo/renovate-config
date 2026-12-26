@@ -15,7 +15,7 @@ const run = (conclusion, name = "Lint") => ({ name, status: "completed", conclus
 
 // A repository as the API shows it: one green Renovate commit ahead.
 function fakeApi(state = {}) {
-    const { commits = [commit()], behind = 0, ahead = commits.length, runs = [run("success")], statuses = [], fail } = state;
+    const { commits = [commit()], behind = 0, ahead = commits.length, runs = [run("success")], statuses = [], fail, conflict } = state;
     const calls = [];
     const api = async (method, path, body) => {
         calls.push({ method, path, body });
@@ -23,6 +23,10 @@ function fakeApi(state = {}) {
         const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1);
         const slice = (items) => items.slice((page - 1) * 100, page * 100);
         if (method === "PATCH") return {};
+        if (path.endsWith("/merges")) {
+            if (conflict) throw new Error(`POST ${path}: 409 {"message":"Merge conflict"}`);
+            return {};
+        }
         if (path.endsWith("/git/ref/heads/dev")) return { object: { sha: SHA } };
         if (path.includes("/compare/")) return { ahead_by: ahead, behind_by: behind, commits };
         if (path.includes("/check-runs")) return { check_runs: slice(runs) };
@@ -49,7 +53,12 @@ describe("decide", () => {
         assert.equal((await decision({ commits: [], behind: 2 })).action, "none");
     });
 
-    it("holds when main has commits of its own", () => held({ behind: 1 }, /main has commits/));
+    it("merges main into dev when only the bot's commits are there, red or not", async () => {
+        assert.equal((await decision({ behind: 1 })).action, "merge");
+        assert.equal((await decision({ behind: 1, runs: [run("failure")] })).action, "merge");
+    });
+
+    it("leaves dev alone while someone works on it", () => held({ behind: 1, commits: [commit(), commit("stefgo")] }, /not from/));
 
     it("holds when a single commit is someone else's", () =>
         held({ commits: [commit(), commit("stefgo", { message: "feat: Half done\n\nbody" }), commit()] }, /1 commit\(s\) not from .* "feat: Half done"$/));
@@ -103,6 +112,35 @@ describe("promote", () => {
         const red = fakeApi({ runs: [run("failure")] });
         await promote(red.api, REPO, BOT, false);
         assert.equal(red.patches().length, 0);
+    });
+});
+
+describe("main with commits of its own", () => {
+    const merge = { method: "POST", path: `/repos/${REPO}/merges`, body: { base: "dev", head: "main", commit_message: "chore: Merge main into dev" } };
+    const writes = ({ calls }) => calls.filter(({ method }) => method !== "GET");
+
+    it("is merged into dev, and main is not moved in the same run", async () => {
+        const fake = fakeApi({ behind: 1 });
+        await promote(fake.api, REPO, BOT, false);
+        assert.deepEqual(writes(fake), [merge]);
+    });
+
+    it("is left alone in a dry run", async () => {
+        const fake = fakeApi({ behind: 1 });
+        assert.match(summary([{ repo: REPO, ...(await promote(fake.api, REPO, BOT, true)) }], true), /would be merged into dev/);
+        assert.deepEqual(writes(fake), []);
+    });
+
+    it("holds on a conflict, but another refusal is an error", async () => {
+        const { action, reason } = await promote(fakeApi({ behind: 1, conflict: true }).api, REPO, BOT, false);
+        assert.equal(action, "hold");
+        assert.match(reason, /conflict/);
+        const { api } = fakeApi({ behind: 1 });
+        const refused = async (method, path) => {
+            if (method === "POST") throw new Error("POST x: 403 no");
+            return api(method, path);
+        };
+        await assert.rejects(promote(refused, REPO, BOT, false), /403/);
     });
 });
 

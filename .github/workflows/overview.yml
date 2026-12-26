@@ -82,7 +82,17 @@ jobs:
           # Tags the projects use and that are moved by hand: the overview says
           # when the default branch is ahead of one.
           OVERVIEW_TAGS: '{"stefgo/release-workflows": "v1"}'
-          # RELEASE_REPOSITORIES of renovate.yml once more; a test compares them.
+          # Two lists of renovate.yml once more; a test compares them.
+          OVERVIEW_PROMOTE_REPOSITORIES: >-
+            [
+              "stefgo/dns-provider-manager",
+              "stefgo/keepalived-status-monitor",
+              "stefgo/docker-instance-manager",
+              "stefgo/samba-ad-manager",
+              "stefgo/proxmox-backup-client-manager",
+              "stefgo/react-ui-components",
+              "stefgo/my-banking-manager"
+            ]
           OVERVIEW_RELEASE_REPOSITORIES: >-
             [
               "stefgo/dns-provider-manager",

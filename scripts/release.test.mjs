@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { decide, handwritten, isFix, nextReleaseDay, nextVersion, release, releaseAll, summary, weekday } from "./release.mjs";
+import { decide, finished, handwritten, isFix, nextReleaseDay, nextVersion, release, releaseAll, summary, weekday } from "./release.mjs";
 
 const BOT = "stefgo-renovate[bot]";
 const REPO = "stefgo/example";
@@ -34,7 +34,7 @@ function fakeApi(state = {}) {
     const api = async (method, path, body) => {
         calls.push({ method, path, body });
         if (fail && path.startsWith(`/repos/${fail}/`)) throw new Error("GET: 500 | boom");
-        if (method === "POST") return undefined;
+        if (method === "POST") return { workflow_run_id: 7 };
         const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1);
         const slice = (items) => (page === 1 ? items : []);
         if (path.endsWith("/releases/latest")) {
@@ -174,7 +174,7 @@ describe("release", () => {
             {
                 method: "POST",
                 path: `/repos/${REPO}/actions/workflows/release.yml/dispatches`,
-                body: { ref: "main", inputs: { dry_run: "false", bump: "patch" } },
+                body: { ref: "main", inputs: { dry_run: "false", bump: "patch" }, return_run_details: true },
             },
         ]);
     });
@@ -186,6 +186,39 @@ describe("release", () => {
         const held = fakeApi({ devAhead: 1 });
         await release(held.api, REPO, BOT, false);
         assert.deepEqual(held.dispatches(), []);
+    });
+});
+
+describe("finished", () => {
+    const wait = async (answers, results = [{ repo: REPO, action: "release", next: "v1.4.3", reason: "x", run: 7 }]) => {
+        let time = 0;
+        const paths = [];
+        const api = async (method, path) => {
+            paths.push(path);
+            const answer = answers.length > 1 ? answers.shift() : answers[0];
+            if (answer instanceof Error) throw answer;
+            return answer;
+        };
+        await finished(api, results, { now: () => time, sleep: async (seconds) => { time += seconds; } });
+        return { results, paths, time };
+    };
+    const running = { status: "in_progress" };
+
+    it("waits for the end, over an answer that went wrong, and says how it ended", async () => {
+        const { results, paths, time } = await wait([running, new Error("502"), { status: "completed", conclusion: "failure" }]);
+        assert.deepEqual(paths, Array(3).fill(`/repos/${REPO}/actions/runs/7`));
+        assert.equal(time, 40);
+        assert.match(summary(results, false), /started v1\.4\.3: failure \|/);
+    });
+
+    it("gives up after half an hour, for all of them together", async () => {
+        const { results, time } = await wait([running], [{ repo: REPO, run: 7 }, { repo: "stefgo/other", run: 8 }]);
+        assert.equal(time, 1800);
+        assert.deepEqual(results.map(({ ended }) => ended), ["not ended", "not ended"]);
+    });
+
+    it("does not wait where nothing was started", async () => {
+        assert.deepEqual((await wait([running], [{ repo: REPO, action: "hold" }])).paths, []);
     });
 });
 

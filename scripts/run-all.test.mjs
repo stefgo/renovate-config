@@ -18,7 +18,7 @@ function fakeClock() {
 // A repository with pull requests, and Renovate: open shows them, merge takes one
 // that is green and rebuilds the others, promote moves main. The checks of a
 // commit appear 30 seconds after it and need another 30.
-function world({ pulls = [], results = {} } = {}) {
+function world({ pulls = [], results = {}, apart = false } = {}) {
     const clock = fakeClock();
     const born = {};
     const steps = [];
@@ -33,7 +33,7 @@ function world({ pulls = [], results = {} } = {}) {
         if (path.includes("/git/ref/")) return { object: { sha: dev } };
         if (path.includes("/compare/")) {
             const commits = dev === main ? [] : [{ sha: dev, author: { login: BOT }, commit: { message: "x", verification: { verified: true } } }];
-            return { ahead_by: commits.length, behind_by: 0, commits };
+            return { ahead_by: commits.length, behind_by: apart ? 1 : 0, commits };
         }
         const sha = /commits\/([^/]+)/.exec(path)[1];
         const pull = open.find((item) => item.sha === sha);
@@ -54,7 +54,10 @@ function world({ pulls = [], results = {} } = {}) {
             dev = `dev-${builds}`;
             open = open.filter((pull) => pull !== merged).map((pull) => (pull.red || pull.byHand ? pull : { ...pull, sha: `${pull.number}-${builds}` }));
         }
-        if (name === "promote") main = dev;
+        if (name === "promote" && apart) {
+            apart = false;
+            dev = "dev-merged";
+        } else if (name === "promote") main = dev;
         return { result, url: "u" };
     };
     const report = { steps: [], rounds: 0, open: [] };
@@ -84,6 +87,13 @@ describe("state", () => {
 });
 
 describe("runAll", () => {
+    it("promotes once more when the first time only merged main into dev", async () => {
+        const { go, steps, report } = world({ pulls: [pull(1)], apart: true });
+        await go();
+        assert.deepEqual(steps, ["open", "merge", "promote", "promote"]);
+        assert.equal(report.main.action, "none");
+    });
+
     it("merges every green pull request, round by round, then promotes", async () => {
         const { go, steps, report } = world({ pulls: [pull(1), pull(2), pull(3)] });
         await go();

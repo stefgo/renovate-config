@@ -42,6 +42,7 @@ describe("renovate.yml", () => {
         const released = list("RELEASE_REPOSITORIES");
         assert.deepEqual(released.filter((repo) => !connected.includes(repo)), []);
         assert.deepEqual(list("OVERVIEW_RELEASE_REPOSITORIES", overview), released);
+        assert.deepEqual(list("OVERVIEW_PROMOTE_REPOSITORIES", overview), list("PROMOTE_REPOSITORIES"));
     });
 
     it("asks for the release day the script names", () => {

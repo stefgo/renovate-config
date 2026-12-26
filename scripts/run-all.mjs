@@ -98,7 +98,14 @@ export async function runAll({ api, repo, bot, base, promotes, start, report, cl
 
     if (!promotes) return;
     await settled([(await look()).sha]);
-    await step("promote");
+    // Where main had commits of its own, the step has only merged them into dev:
+    // once more, after the checks on that.
+    for (const second of [false, true]) {
+        const { sha } = await look();
+        await step("promote");
+        if (second || (await look()).sha === sha) break;
+        await settled([(await look()).sha]);
+    }
     report.main = await decide(api, repo, bot);
 }
 

@@ -181,7 +181,6 @@ Before Renovate starts, the run moves `main` of each React project to `dev`, by
 fast forward. What Renovate then merges into `dev` is checked there and follows
 on the next run. A project is moved when all of this holds:
 
-- `main` has no commit that `dev` does not have.
 - Every commit `dev` is ahead by is the bot's: GitHub names it as the author and
   has signed the commit. A pull request of the bot that a person squashes counts,
   so a Node update goes on to `main` once it is merged by hand.
@@ -193,10 +192,20 @@ maintainer on `dev` therefore holds the project, **including the security update
 that come after it**, until `dev` is merged into `main` by hand: it may be
 unfinished, or meant for a beta first.
 
+A release puts a commit on `main` and takes `dev` along only while `dev` has
+nothing of its own. If an update was on `dev` by then, each branch has a commit the
+other lacks. As long as everything on `dev` is the bot's, the run then merges `main`
+into `dev` instead; the checks run on the result, and the next run moves `main`. On
+a conflict nothing changes and the project is held. The likely one is
+`.release/next.md`, which an update of the running system writes and the release
+empties: before starting a release by hand, let `dev` to `main` run
+(`step: promote`).
+
 Nothing is released by this, but a push to `main` does what it always does there —
 in the applications it builds the rolling `:main` image. A run by hand with
 `promote_dry_run` only lists what would be moved. The projects are listed in
-`PROMOTE_REPOSITORIES` in the workflow.
+`PROMOTE_REPOSITORIES` in the workflow and once more in `overview.yml` (a test
+compares them).
 
 Everything else comes from `default.json`. The `@stefgo/*` packages they install
 from GitHub Packages are reached through the runner (see below).
@@ -220,7 +229,7 @@ project is released when all of this holds:
   red, cancelled or still running.
 - `dev`, where there is one, has no commit that `main` does not have. The release
   brings `dev` up to its commit only by fast forward; a `dev` ahead would be
-  left behind, and `dev` to `main` held from then on.
+  left behind, and may conflict with the release's notes.
 - `.release/next.md` has a written part, or the release would be refused.
 - No release of the project is running.
 
@@ -229,6 +238,10 @@ shows the same in its column *Release*. Thursday takes most of a week's updates:
 Monday opens them, the runs after merge about one a run, and the run after a
 merge brings it on to `main`. A run by hand with `step: release` releases on any
 day, with `release_dry_run` it only lists what it would start.
+
+The job waits until the releases it started have ended, for half an hour at most,
+and the summary says how each ended. Renovate starts after that, so it merges
+nothing into `dev` while a release runs.
 
 The projects are listed in `RELEASE_REPOSITORIES` in `renovate.yml` and once more
 in `overview.yml` (a test compares them): the applications with images. Not
@@ -253,7 +266,9 @@ or not: a repository without a renovate config shows its alerts only.
   turned off, a repository that could not be read, a tag the projects use
   that its default branch is ahead of, a release the runner started that failed,
   a project the runner releases whose `fix(deps)` wait behind work of the
-  maintainer (once per release tag), and an app that cannot read *Actions*.
+  maintainer (once per release tag), a `main` and a `dev` that have each had
+  commits of their own for two days (a conflict; not where the maintainer works on
+  `dev`), and an app that cannot read *Actions*.
 - **Repositories** below: the open alerts by severity, the bot's pull requests
   and their checks, what the Dependency Dashboard holds, and the **release**:
   the last one and what waits since. For a project the runner releases it names
@@ -291,7 +306,7 @@ Edits to the issue are overwritten; a closed one is replaced by a new one on the
 3. Remove `.github/dependabot.yml` and any Dependabot merge workflow.
 4. Add the repository to `CONNECTED_REPOSITORIES` in the workflow and to the
    options of its input `repository` (a test compares the two), and a React
-   project to `PROMOTE_REPOSITORIES` as well. A project the runner is to release
+   project to `PROMOTE_REPOSITORIES` as well, in both workflows. A project the runner is to release
    goes into `RELEASE_REPOSITORIES` and `OVERVIEW_RELEASE_REPOSITORIES`.
 5. Turn on *Dependabot alerts* and leave *Dependabot security updates* off
    (see [Setup of the runner](#setup-of-the-runner)).
@@ -383,7 +398,8 @@ the same workflow and waits for the checks in between:
    red pull request stays open and holds nothing; one that is merged by hand (a
    Node major) costs a round without effect.
 3. Wait for the checks on `dev`, then `promote`, under the same conditions as
-   [every day](#from-dev-to-main). A repository without `dev` ends after step 2,
+   [every day](#from-dev-to-main); once more after the checks if that only merged
+   `main` into `dev`. A repository without `dev` ends after step 2,
    with the updates on its default branch.
 
 It stops, red and without moving `main`, when a step fails or is cancelled, after

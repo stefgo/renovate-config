@@ -177,7 +177,8 @@ jobs:
           PROMOTE_ONLY: ${{ inputs.repository != 'all' && inputs.repository || '' }}
 
   # After dev to main, so that main is what was just moved, and before Renovate,
-  # so that nothing is merged into dev while the releases are started.
+  # so that nothing is merged into dev while a release runs: the job ends when the
+  # releases it started have ended.
   release:
     name: Releases
     needs: promote

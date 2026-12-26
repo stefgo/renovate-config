@@ -107,7 +107,7 @@ async function notes(api, repo) {
 
 // Commits dev has and main has not; 0 without a dev branch. The release brings
 // dev up to its commit only by fast forward, so a dev ahead of main would be
-// left behind, and dev to main held from then on.
+// left behind, and may conflict with the release in the notes both write.
 async function devAhead(api, repo) {
     try {
         return (await api("GET", `/repos/${repo}/compare/${TO}...${FROM}`)).ahead_by;
@@ -160,11 +160,33 @@ export async function decide(api, repo, bot, { runs } = {}) {
 export async function release(api, repo, bot, dryRun) {
     const decision = await decide(api, repo, bot);
     if (decision.action !== "release" || dryRun) return decision;
-    await api("POST", `/repos/${repo}/actions/workflows/${WORKFLOW}/dispatches`, {
+    const { workflow_run_id: run } = await api("POST", `/repos/${repo}/actions/workflows/${WORKFLOW}/dispatches`, {
         ref: TO,
         inputs: { dry_run: "false", bump: "patch" },
+        return_run_details: true,
     });
-    return decision;
+    return { ...decision, run };
+}
+
+// Waits until the started releases have ended, whatever they ended as; the
+// overview reports a failed one. Renovate comes next, and an update it merges
+// into dev meanwhile would keep the release from taking dev along, with a
+// conflict in the notes both of them write.
+export async function finished(api, results, clock = systemClock) {
+    const end = clock.now() + LIMIT;
+    for (const result of results.filter(({ run }) => run)) {
+        result.ended = "not ended";
+        while (clock.now() < end) {
+            // An answer that went wrong is asked for again.
+            const run = await api("GET", `/repos/${result.repo}/actions/runs/${result.run}`).catch(() => undefined);
+            if (run?.status === "completed") {
+                result.ended = run.conclusion;
+                break;
+            }
+            await clock.sleep(POLL);
+        }
+    }
+    return results;
 }
 
 // Every project, whatever becomes of the others.
@@ -180,14 +202,22 @@ export async function releaseAll(api, repos, bot, dryRun) {
     return results;
 }
 
+// In seconds. A release takes 5 to 13 minutes, and they run side by side.
+const POLL = 20;
+const LIMIT = 30 * 60;
+const systemClock = {
+    now: () => Date.now() / 1000,
+    sleep: (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000)),
+};
+
 const LABEL = { none: "nothing to do", hold: "held", error: "error" };
 
 export function summary(results, dryRun) {
     const title = `## Releases${dryRun ? " (dry run)" : ""}`;
     if (results.length === 0) return [title, "", "The chosen repository is not released automatically.", ""].join("\n");
-    const rows = results.map(({ repo, action, reason, next }) => {
+    const rows = results.map(({ repo, action, reason, next, ended }) => {
         const label = LABEL[action] ?? `${dryRun ? "would start" : "started"} ${next ?? "a patch release"}`;
-        return `| ${repo} | ${label} | ${cell(reason)} |`;
+        return `| ${repo} | ${label}${ended ? `: ${ended}` : ""} | ${cell(reason)} |`;
     });
     return [title, "", "| Repository | Result | Reason |", "|---|---|---|", ...rows, ""].join("\n");
 }
@@ -199,7 +229,8 @@ async function main() {
     }
     const dryRun = RELEASE_DRY_RUN === "true";
     const repos = selected(JSON.parse(RELEASE_REPOSITORIES), RELEASE_ONLY);
-    const results = await releaseAll(githubApi(RELEASE_TOKEN), repos, RELEASE_BOT, dryRun);
+    const api = githubApi(RELEASE_TOKEN);
+    const results = await finished(api, await releaseAll(api, repos, RELEASE_BOT, dryRun));
     const text = summary(results, dryRun);
     console.log(text);
     if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, text);

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import {
+import { apart,
     GREEN_DAYS,
     STALE_DAYS,
     TITLE,
@@ -219,6 +219,31 @@ describe("tagLag", () => {
         assert.ok(!calls.some(({ path }) => path.includes("/compare/")));
         const [tagged] = await collect(api, [REPO], BOT, NOW, { [REPO]: "v1" });
         assert.equal(tagged.lag.ahead, 1);
+    });
+});
+
+describe("main and dev apart", () => {
+    const at = (date, login = BOT) => ({ author: { login }, commit: { committer: { date }, verification: { verified: true } } });
+    const of = (dev, main) =>
+        apart(async (method, path) => (path.endsWith("/main...dev") ? { ahead_by: dev.length, behind_by: main.length, commits: dev } : { commits: main }), REPO, BOT);
+
+    it("counts from when both had a commit, however many follow", async () => {
+        const dev = [at("2026-12-20T00:00:00Z"), at("2026-12-26T00:00:00Z")];
+        assert.equal(await of(dev, [at("2026-12-24T00:00:00Z", "x"), at("2026-12-25T00:00:00Z", "x")]), "2026-12-24T00:00:00Z");
+    });
+
+    it("is none when one of them only follows, or the maintainer works on dev", async () => {
+        assert.equal(await of([], [at("2026-12-24T00:00:00Z")]), undefined);
+        assert.equal(await of([at("2026-12-24T00:00:00Z")], []), undefined);
+        assert.equal(await of([at("2026-12-24T00:00:00Z", "stefgo")], [at("2026-12-24T00:00:00Z")]), undefined);
+    });
+
+    it("needs you from the second day on", () => {
+        const of = (days) => needsYou([{ repo: REPO, alerts: { open: [] }, apart: days }]);
+        assert.deepEqual([undefined, 0, 1].flatMap(of), []);
+        const [item] = of(2);
+        assert.deepEqual(item.keys, [`apart:${REPO}`]);
+        assert.match(item.text, /git merge origin\/main/);
     });
 });
 

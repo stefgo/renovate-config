@@ -6,6 +6,10 @@
 // maintainer on dev holds the repository: what is not finished, or is to be
 // tried as a beta first, must not reach main by itself.
 //
+// A release puts a commit on main and takes dev along only while dev has nothing
+// of its own. Where an update was on dev by then, main is merged into dev here;
+// the checks run on the result, and the next run moves main.
+//
 // Runs daily in .github/workflows/renovate.yml, before Renovate: what Renovate
 // merges into dev afterwards is checked there and follows on the next run. Plain
 // Node, nothing to install.
@@ -80,7 +84,14 @@ export async function notGreen(api, repo, sha) {
     return succeeded.length ? undefined : "no check has run";
 }
 
-// What to do with one repository: { action: "none" | "hold" | "promote", ... }.
+// The account GitHub knows, not the name in the commit, and only with a signature
+// GitHub made: the author of a commit pushed from a computer is whatever git was
+// told. A pull request of the bot that a person squashes keeps the bot as its
+// author.
+export const foreignTo = (bot, commits) =>
+    commits.filter((commit) => commit.author?.login !== bot || !commit.commit.verification?.verified);
+
+// What to do with one repository: { action: "none" | "hold" | "merge" | "promote", ... }.
 export async function decide(api, repo, bot) {
     // One commit for everything that follows. dev may move on meanwhile, and
     // what is moved to main has to be what was checked.
@@ -89,23 +100,21 @@ export async function decide(api, repo, bot) {
     const compare = await api("GET", `/repos/${repo}/compare/${TO}...${sha}?per_page=${PER_PAGE}`);
 
     if (compare.ahead_by === 0) return { action: "none", reason: `${FROM} has nothing new` };
-    if (compare.behind_by > 0) return { action: "hold", reason: `${TO} has commits that ${FROM} does not have` };
     // Only a page of the commits was read; the rest is unknown, not fine.
     if (compare.commits.length !== compare.ahead_by) {
         return { action: "hold", reason: `${compare.ahead_by} commits are too many to check` };
     }
 
-    // The account GitHub knows, not the name in the commit, and only with a
-    // signature GitHub made: the author of a commit pushed from a computer is
-    // whatever git was told. A pull request of the bot that a person squashes
-    // keeps the bot as its author.
-    const foreign = compare.commits.filter(
-        (commit) => commit.author?.login !== bot || !commit.commit.verification?.verified,
-    );
+    const foreign = foreignTo(bot, compare.commits);
     if (foreign.length) {
         const [first] = foreign;
         const subject = first.commit.message.split("\n")[0];
         return { action: "hold", reason: `${foreign.length} commit(s) not from ${bot}, first ${first.sha.slice(0, 7)} "${subject}"` };
+    }
+
+    // Nobody works on dev, so taking main in disturbs no one.
+    if (compare.behind_by > 0) {
+        return { action: "merge", reason: `${compare.behind_by} commit(s) of ${TO} that ${FROM} did not have, ${TO} follows after the checks` };
     }
 
     const reason = await notGreen(api, repo, sha);
@@ -117,7 +126,19 @@ export async function decide(api, repo, bot) {
 // have moved since it was compared.
 export async function promote(api, repo, bot, dryRun) {
     const decision = await decide(api, repo, bot);
-    if (decision.action !== "promote" || dryRun) return decision;
+    if (dryRun) return decision;
+    if (decision.action === "merge") {
+        // A merge as GitHub makes it for a pull request, never a force: a
+        // conflict is answered with 409 and changes nothing.
+        try {
+            await api("POST", `/repos/${repo}/merges`, { base: FROM, head: TO, commit_message: `chore: Merge ${TO} into ${FROM}` });
+        } catch (error) {
+            if (!/ 409 /.test(error.message)) throw error;
+            return { action: "hold", reason: `${TO} has commits that ${FROM} does not have, and they conflict` };
+        }
+        return decision;
+    }
+    if (decision.action !== "promote") return decision;
     await api("PATCH", `/repos/${repo}/git/refs/heads/${TO}`, { sha: decision.sha, force: false });
     return decision;
 }
@@ -150,7 +171,8 @@ export function summary(results, dryRun) {
     const title = `## ${FROM} to ${TO}${dryRun ? " (dry run)" : ""}`;
     if (results.length === 0) return [title, "", `The chosen repository takes no updates on ${FROM}.`, ""].join("\n");
     const rows = results.map(({ repo, action, reason }) => {
-        const label = LABEL[action] ?? (dryRun ? "would be moved" : "moved");
+        const done = action === "merge" ? `merged into ${FROM}` : "moved";
+        const label = LABEL[action] ?? (dryRun ? `would be ${done}` : done);
         return `| ${repo} | ${label} | ${cell(reason)} |`;
     });
     return [title, "", "| Repository | Result | Reason |", "|---|---|---|", ...rows, ""].join("\n");

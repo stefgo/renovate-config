@@ -23,7 +23,7 @@
 
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { TO, cell, checks, githubApi } from "./promote.mjs";
+import { FROM, TO, cell, checks, foreignTo, githubApi } from "./promote.mjs";
 import { decide, lastRelease, nextReleaseDay, releaseRuns, since } from "./release.mjs";
 
 export const TITLE = "Dependency Overview";
@@ -32,6 +32,8 @@ export const SEVERITIES = ["critical", "high", "medium", "low"];
 // A week: the lock file refresh comes every Monday, so an alert Renovate can fix
 // is gone by then.
 export const STALE_DAYS = 7;
+// A run settles it, and that is a day after the release at most.
+export const APART_DAYS = 2;
 // Renovate merges on the run after the checks turned green, one pull request a
 // day. Green on the same commit for three days means it tried and will not.
 export const GREEN_DAYS = 3;
@@ -44,6 +46,7 @@ const MARKER = /<!-- overview-attention (\[.*?\]) -->/;
 const NEEDS_YOU = /errored|problem|approval|blocked|abandon/i;
 const PER_PAGE = 100;
 const DAY = 24 * 60 * 60 * 1000;
+const daysSince = (from, now) => from && Math.floor((now - Date.parse(from)) / DAY);
 
 async function pages(api, path, list = (body) => body) {
     const all = [];
@@ -173,6 +176,17 @@ export async function tagLag(api, repo, tag) {
     return { tag, branch, ahead: compare.ahead_by, subjects };
 }
 
+// Since when main and dev have each had commits the other lacks, or undefined.
+// The run before Renovate settles that within a day, unless they conflict. Not
+// where the maintainer works on dev: main waits for that work anyway.
+export async function apart(api, repo, bot) {
+    const dev = await api("GET", `/repos/${repo}/compare/${TO}...${FROM}`);
+    if (!dev.ahead_by || !dev.behind_by || foreignTo(bot, dev.commits).length) return undefined;
+    const main = await api("GET", `/repos/${repo}/compare/${FROM}...${TO}`);
+    const first = ({ commits }) => commits.map(({ commit }) => commit.committer.date).sort()[0];
+    return [first(dev), first(main)].sort()[1];
+}
+
 // What waits since the last release: { auto, tag, url, ahead, fixes } and, for a
 // project the runner releases, its decision and a failed release it started.
 // runsApi reads the release runs; without it they are unknown (unreadable).
@@ -195,7 +209,7 @@ export async function releaseState(api, repo, bot, auto, runsApi) {
 // Every repository, whatever becomes of the others. tags names, per
 // repository, a tag that is moved by hand; release.auto the projects the runner
 // releases, release.runsApi what reads their release runs.
-export async function collect(api, repos, bot, now, tags = {}, release = {}) {
+export async function collect(api, repos, bot, now, tags = {}, release = {}, promoted = []) {
     const { auto = [], runsApi } = release;
     const results = [];
     for (const repo of repos) {
@@ -206,6 +220,7 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}) {
                 pulls: await pulls(api, repo, bot, now),
                 dashboard: await dashboard(api, repo, bot),
                 lag: tags[repo] ? await tagLag(api, repo, tags[repo]) : undefined,
+                apart: promoted.includes(repo) ? daysSince(await apart(api, repo, bot), now) : undefined,
                 release: await releaseState(api, repo, bot, auto.includes(repo), runsApi),
             });
         } catch (error) {
@@ -219,7 +234,7 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}) {
 // new; one item may stand for several alerts.
 export function needsYou(results) {
     const items = [];
-    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, release } of results) {
+    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, apart: days, release } of results) {
         const link = `[${short(repo)}](${url(repo)})`;
         if (error) {
             items.push({ keys: [`error:${repo}`], text: `${link}: could not be read — ${cell(error).slice(0, 200)}` });
@@ -233,6 +248,12 @@ export function needsYou(results) {
             items.push({
                 keys: [`tag:${repo}:${lag.tag}`],
                 text: `[${short(repo)}](${url(repo, `/compare/${lag.tag}...${lag.branch}`)}): ${lag.branch} is ${lag.ahead} commit(s) ahead of \`${lag.tag}\`, which the projects use — ${shown.join(", ")}${more}. Move it with \`git tag -f ${lag.tag} && git push -f origin ${lag.tag}\` once every project can take it.`,
+            });
+        }
+        if (days >= APART_DAYS) {
+            items.push({
+                keys: [`apart:${repo}`],
+                text: `[${short(repo)}](${url(repo, `/compare/${TO}...${FROM}`)}): ${TO} and ${FROM} have each had commits of their own for ${days} days, so no update reaches ${TO}. Merge ${TO} into ${FROM}: \`git switch ${FROM} && git pull && git merge origin/${TO}\`, settle the conflict, \`git push\`.`,
             });
         }
         if (found.disabled) {
@@ -396,7 +417,7 @@ export async function publish(api, home, issue, body, fresh, mention) {
 }
 
 async function main() {
-    const { OVERVIEW_TOKEN, OVERVIEW_ACTIONS_TOKEN, OVERVIEW_BOT, OVERVIEW_REPOSITORY, OVERVIEW_MENTION, OVERVIEW_RUN_URL, OVERVIEW_TAGS, OVERVIEW_RELEASE_REPOSITORIES, GITHUB_STEP_SUMMARY } =
+    const { OVERVIEW_TOKEN, OVERVIEW_ACTIONS_TOKEN, OVERVIEW_BOT, OVERVIEW_REPOSITORY, OVERVIEW_MENTION, OVERVIEW_RUN_URL, OVERVIEW_TAGS, OVERVIEW_RELEASE_REPOSITORIES, OVERVIEW_PROMOTE_REPOSITORIES, GITHUB_STEP_SUMMARY } =
         process.env;
     if (!OVERVIEW_TOKEN || !OVERVIEW_BOT || !OVERVIEW_REPOSITORY) {
         throw new Error("OVERVIEW_TOKEN, OVERVIEW_BOT and OVERVIEW_REPOSITORY have to be set");
@@ -410,7 +431,7 @@ async function main() {
         auto: JSON.parse(OVERVIEW_RELEASE_REPOSITORIES || "[]"),
         runsApi: OVERVIEW_ACTIONS_TOKEN ? githubApi(OVERVIEW_ACTIONS_TOKEN) : undefined,
     };
-    const results = await collect(api, repos, OVERVIEW_BOT, now, JSON.parse(OVERVIEW_TAGS || "{}"), release);
+    const results = await collect(api, repos, OVERVIEW_BOT, now, JSON.parse(OVERVIEW_TAGS || "{}"), release, JSON.parse(OVERVIEW_PROMOTE_REPOSITORIES || "[]"));
     const items = needsYou(results);
     const body = render(results, items, { bot: OVERVIEW_BOT, now, runUrl: OVERVIEW_RUN_URL });
     const existing = await findIssue(api, OVERVIEW_REPOSITORY, OVERVIEW_BOT);
