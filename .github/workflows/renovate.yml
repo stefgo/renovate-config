@@ -9,14 +9,14 @@ run-name: Renovate${{ inputs.step && inputs.step != 'default' && format(' ({0})'
 # GitHub starts a scheduled run hours late, up to 22 so far: from midnight on it
 # still falls on its own day, which the Monday of the updates and the Thursday
 # of the releases depend on. The second run on Monday is for a first one GitHub
-# leaves out; not on Thursday, where it could start a second release. Updates are only proposed on Mondays (see the
-# schedule in default.json), but Renovate merges a pull request on the run
-# after its checks have turned green — so the Monday run opens the pull
-# requests and the Tuesday run merges the green ones. Run by hand to merge
-# sooner. Where updates go to dev, the run after that brings them on to main.
-# On Thursdays the run then starts a patch release in each project of
-# RELEASE_REPOSITORIES whose main holds green fix(deps) of the bot alone since
-# its last release (scripts/release.mjs).
+# leaves out; not on Thursday, where it could start a second release. Updates
+# are only proposed on Mondays (see the schedule in default.json), but
+# Renovate merges a pull request on the run after its checks have turned green
+# — so the Monday run opens the pull requests and the Tuesday run merges the
+# green ones. Run by hand to merge sooner. Where updates go to dev, the run
+# after that brings them on to main. On Thursdays the run then starts a patch
+# release in each project of RELEASE_REPOSITORIES whose main holds green
+# fix(deps) of the bot alone since its last release (scripts/release.mjs).
 on:
   schedule:
     - cron: "17 0 * * *"

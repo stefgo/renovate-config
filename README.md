@@ -88,7 +88,7 @@ workflow in each repository.
   branch that mixes, the highest type wins (`fix` over `chore`). A repository
   without `.release/next.md` is left alone. Hand-written text in the file stays as
   it is; the section is kept at its place or added at the end.
-- The run is set for 00:17, not for the day — GitHub starts a scheduled run late,
+- The run is set for 00:17, not for noon — GitHub starts a scheduled run late,
   between 2 and 22 hours in November and December 2026. Set for noon, 10 of 53
   runs began on the next day, and a Monday lost that way is a week without
   updates. From midnight on, all of them would have kept their day. The second run
@@ -359,7 +359,7 @@ one does. The inputs narrow it:
   | `release` | Only the releases, on any day |
   | `all` | `open`, `merge` and `promote` in turn, see below |
 
-- **`ignore_schedule`** — open updates now instead of on Monday, The three days an npm release
+- **`ignore_schedule`** — open updates now instead of on Monday. The three days an npm release
   has to wait still apply. For single updates, tick them in the repository's
   Dependency Dashboard issue instead; the next run opens them.
 - **`promote_dry_run`** — only show what `dev` to `main` would move. Renovate
