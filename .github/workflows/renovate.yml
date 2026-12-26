@@ -243,6 +243,10 @@ jobs:
       # GITHUB_TOKEN start no workflows, so Tests and Validate would never run
       # and nothing would ever be merged. Not a personal token either — the
       # updates should not appear as the maintainer's own work.
+      # Only what Renovate needs, and only for the repositories of this run:
+      # not Actions, which starts releases. Without the vulnerability alerts
+      # there would be no security updates. A repository the app is not
+      # installed on fails the whole run here.
       - name: Create app token
         id: app
         uses: actions/create-github-app-token@v3.5.0
@@ -250,6 +254,16 @@ jobs:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+          repositories: >-
+            ${{ inputs.repository && inputs.repository != 'all' && inputs.repository || join(fromJSON(env.CONNECTED_REPOSITORIES), ',') }}
+          permission-checks: read
+          permission-contents: write
+          permission-issues: write
+          permission-metadata: read
+          permission-pull-requests: write
+          permission-statuses: write
+          permission-vulnerability-alerts: read
+          permission-workflows: write
 
       # The commit author is the app's bot account. Its noreply address needs
       # the numeric user id, which only the API knows.

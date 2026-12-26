@@ -40,6 +40,16 @@ describe("renovate.yml", () => {
         assert.equal(/--package renovate@(\S+) /.exec(check)[1], version);
     });
 
+    it("asks for single permissions in every token, and for the repositories of the run in Renovate's", () => {
+        const tokens = workflow.split("uses: actions/create-github-app-token@").slice(1).map((text) => text.split(/\n      - |\n\n/)[0]);
+        assert.equal(tokens.length, 4);
+        for (const token of tokens) assert.match(token, /permission-contents: /);
+        const renovate = tokens.filter((token) => token.includes("permission-workflows: write") && token.includes("repositories:"));
+        assert.equal(renovate.length, 1);
+        assert.match(renovate[0], /inputs\.repository \|\| join\(fromJSON\(env\.CONNECTED_REPOSITORIES\), ','\)/);
+        assert.doesNotMatch(renovate[0], /permission-actions/);
+    });
+
     it("offers the steps that all starts, and release", () => {
         const options = /^      step:\n[\s\S]*?options: \[(.+)\]/m.exec(workflow)[1].split(", ");
         assert.deepEqual(options, ["default", ...STEPS, "release", "all"]);

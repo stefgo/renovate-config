@@ -295,7 +295,10 @@ opened with `GITHUB_TOKEN` start no workflows, so their checks would never run.
 
 - **App permissions** (repository): Contents, Pull requests, Issues, Workflows,
   Commit statuses and Actions read & write; Checks, Dependabot alerts and
-  Metadata read. The overview asks for a token with only the reading ones and
+  Metadata read. Renovate itself asks for all of these but Actions, and only for
+  the repositories of the run: the chosen one, or the list of
+  `CONNECTED_REPOSITORIES`. A repository on that list the app is not installed on
+  fails the whole run. The overview asks for a token with only the reading ones and
   Issues. Actions starts the releases and shows the overview whether one runs or
   failed; without it the releases fail on Thursdays and the overview says so under
   *Needs you*, the rest goes on. No webhook. Without *Dependabot alerts*
