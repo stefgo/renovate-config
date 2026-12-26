@@ -7,7 +7,8 @@ workflow in each repository.
 
 ## What it does
 
-- **Runs** once a day at noon (Europe/Berlin).
+- **Runs** once a day shortly after midnight (Europe/Berlin), and once more on
+  Monday at noon. GitHub starts it hours late.
 - **Proposes** updates once a week, on Monday's run, as pull requests: the minor
   and patch updates of the running system in one, all other minor and patch
   updates in a second, each major update in its own.
@@ -54,7 +55,7 @@ workflow in each repository.
 | `scripts/release.mjs` | Starts the patch release of a project whose `main` holds updates of the bot alone |
 | `scripts/run-all.mjs` | Takes one repository through all steps with a single start |
 | `scripts/overview.mjs` | Writes the Dependency Overview issue |
-| `.github/workflows/renovate.yml` | The runner, daily at noon and on demand |
+| `.github/workflows/renovate.yml` | The runner, daily, twice on Monday, and on demand |
 | `.github/workflows/overview.yml` | The overview, after every run of the runner and on demand |
 | `.github/workflows/ci.yml` | Tests the scripts and validates the presets |
 | `renovate.json` | This repository's own config, so the runner's actions stay current too |
@@ -87,6 +88,16 @@ workflow in each repository.
   branch that mixes, the highest type wins (`fix` over `chore`). A repository
   without `.release/next.md` is left alone. Hand-written text in the file stays as
   it is; the section is kept at its place or added at the end.
+- The run is set for 00:17, not for the day — GitHub starts a scheduled run late,
+  between 2 and 22 hours in November and December 2026. Set for noon, 10 of 53
+  runs began on the next day, and a Monday lost that way is a week without
+  updates. From midnight on, all of them would have kept their day. The second run
+  on Monday at 12:17 is for a first one GitHub leaves out altogether; after a good
+  first run it finds little to do. Thursday has none: it could start a second
+  release.
+- `prHourlyLimit: 0` — Renovate opens two pull requests an hour by default, made
+  for a runner that comes by every hour. Here it was two a week: whatever came
+  after them, the lock file refresh last of all, waited for the next Monday.
 - No automerge for the Python and Node versions, wherever they are set — the
   workflows (`setup-python`, `setup-node`), `.nvmrc`, a Dockerfile's base image
   (`node:22-bookworm`). They follow what Home Assistant, the card toolchain and
@@ -140,7 +151,7 @@ lock files of every repository are refreshed every Monday (`lockFileMaintenance`
 merged like any other pull request once it is green. The refresh takes the newest
 version every range allows, so such a fix arrives within a week. It cannot apply
 the three-day wait of `minimumReleaseAge`. The schedule is set to `on monday`
-because the default (`before 4am on monday`) never meets the runner's noon run.
+because the default (`before 4am on monday`) is over when a run starts late.
 
 It is a `chore(deps)`, not part of the runtime rule: refreshed locks every week
 would otherwise cut a patch release of every project every week, most of them
@@ -348,8 +359,7 @@ one does. The inputs narrow it:
   | `release` | Only the releases, on any day |
   | `all` | `open`, `merge` and `promote` in turn, see below |
 
-- **`ignore_schedule`** — open updates now instead of on Monday, and without
-  Renovate's limit of two new pull requests an hour. The three days an npm release
+- **`ignore_schedule`** — open updates now instead of on Monday, The three days an npm release
   has to wait still apply. For single updates, tick them in the repository's
   Dependency Dashboard issue instead; the next run opens them.
 - **`promote_dry_run`** — only show what `dev` to `main` would move. Renovate

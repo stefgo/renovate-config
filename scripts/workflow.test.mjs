@@ -16,6 +16,19 @@ const check = read("ci.yml");
 const connected = list("CONNECTED_REPOSITORIES");
 
 describe("renovate.yml", () => {
+    // GitHub starts a run up to a day late: set for later than midnight, it would
+    // miss its Monday or Thursday.
+    it("runs shortly after midnight, and a second time on Monday only", () => {
+        assert.deepEqual(workflow.match(/(?<=- cron: ").+(?=")/g), ["17 0 * * *", "17 12 * * 1"]);
+        assert.equal(workflow.match(/timezone: Europe\/Berlin/g).length, 2);
+    });
+
+    // One window a week: a limit per hour would be one per week.
+    it("opens every update of a Monday", () => {
+        const preset = JSON.parse(readFileSync(new URL("../default.json", import.meta.url), "utf8"));
+        assert.deepEqual([preset.schedule, preset.prHourlyLimit], [["on monday"], 0]);
+    });
+
     it("offers every connected repository", () => {
         const block = /^      repository:\n[\s\S]*?options:\n((?:          - .+\n)+)/m.exec(workflow)[1];
         assert.deepEqual(block.match(/(?<=- ).+/g), ["all", ...connected]);
@@ -63,7 +76,7 @@ describe("renovate.yml", () => {
     it("hands on valid JSON in every combination of step and schedule", () => {
         const expression = /RENOVATE_FORCE: >-\n([\s\S]*?\}\})\n/.exec(workflow)[1];
         const values = [...expression.matchAll(/'(\{.*?\})'/g)].map(([, json]) => JSON.parse(json));
-        const schedule = { schedule: ["at any time"], prHourlyLimit: 0 };
+        const schedule = { schedule: ["at any time"] };
         assert.deepEqual(values, [{ automerge: false, ...schedule }, { automerge: false }, schedule, {}]);
     });
 });

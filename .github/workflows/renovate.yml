@@ -5,7 +5,11 @@ run-name: Renovate${{ inputs.step && inputs.step != 'default' && format(' ({0})'
 # One runner for every connected repository, instead of one Dependabot
 # configuration and one merge workflow per repository.
 #
-# Daily at noon, German time. Updates are only proposed on Mondays (see the
+# Daily shortly after midnight, German time, and once more on Monday at noon.
+# GitHub starts a scheduled run hours late, up to 22 so far: from midnight on it
+# still falls on its own day, which the Monday of the updates and the Thursday
+# of the releases depend on. The second run on Monday is for a first one GitHub
+# leaves out; not on Thursday, where it could start a second release. Updates are only proposed on Mondays (see the
 # schedule in default.json), but Renovate merges a pull request on the run
 # after its checks have turned green — so the Monday run opens the pull
 # requests and the Tuesday run merges the green ones. Run by hand to merge
@@ -15,7 +19,9 @@ run-name: Renovate${{ inputs.step && inputs.step != 'default' && format(' ({0})'
 # its last release (scripts/release.mjs).
 on:
   schedule:
-    - cron: "0 12 * * *"
+    - cron: "17 0 * * *"
+      timezone: Europe/Berlin
+    - cron: "17 12 * * 1"
       timezone: Europe/Berlin
   workflow_dispatch:
     inputs:
@@ -303,13 +309,11 @@ jobs:
           LOG_LEVEL: ${{ inputs.logLevel || 'info' }}
           RENOVATE_REPOSITORIES: >-
             ${{ inputs.repository && inputs.repository != 'all' && format('["{0}"]', inputs.repository) || env.CONNECTED_REPOSITORIES }}
-          # force wins over the presets and their rules. Without the schedule the
-          # limit of two new pull requests an hour goes as well, as it does for
-          # an update ticked in the Dependency Dashboard.
+          # force wins over the presets and their rules.
           RENOVATE_FORCE: >-
             ${{ inputs.step == 'open'
-            && (inputs.ignore_schedule && '{"automerge":false,"schedule":["at any time"],"prHourlyLimit":0}' || '{"automerge":false}')
-            || (inputs.ignore_schedule && '{"schedule":["at any time"],"prHourlyLimit":0}' || '{}') }}
+            && (inputs.ignore_schedule && '{"automerge":false,"schedule":["at any time"]}' || '{"automerge":false}')
+            || (inputs.ignore_schedule && '{"schedule":["at any time"]}' || '{}') }}
           # @stefgo/* comes from GitHub Packages, whose npm registry asks for a
           # token even for a public package. This job's GITHUB_TOKEN (packages:
           # read) is enough, and unlike a personal token it never expires. The

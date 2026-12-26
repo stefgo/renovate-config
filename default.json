@@ -4,6 +4,7 @@
   "extends": ["config:recommended", ":semanticCommits", "helpers:pinGitHubActionDigestsToSemver"],
   "timezone": "Europe/Berlin",
   "schedule": ["on monday"],
+  "prHourlyLimit": 0,
   "automerge": true,
   "automergeType": "pr",
   "platformAutomerge": false,
@@ -12,7 +13,7 @@
     "enabled": true
   },
   "lockFileMaintenance": {
-    "description": "Every Monday, in every repository. A vulnerability in a package that only the lock file names (cross-spawn through a build tool) is fixed by nothing else: Renovate raises a dependency a package file names, not one that comes in through another package. chore, like any other npm update: a refresh cuts no release. On Monday, not the default before 4am, which never meets the runner's noon run.",
+    "description": "Every Monday, in every repository. A vulnerability in a package that only the lock file names (cross-spawn through a build tool) is fixed by nothing else: Renovate raises a dependency a package file names, not one that comes in through another package. chore, like any other npm update: a refresh cuts no release. On Monday, not the default before 4am, which a run that starts late never meets.",
     "enabled": true,
     "schedule": ["on monday"]
   },
