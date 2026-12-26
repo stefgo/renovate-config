@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
+    GREEN_DAYS,
     STALE_DAYS,
     TITLE,
     alerts,
@@ -32,15 +33,17 @@ const alert = (number, { severity = "medium", name = "minimatch", fix = "11.0.8"
     dependency: { package: { name } },
     security_vulnerability: { first_patched_version: fix && { identifier: fix } },
 });
-const pull = (number, { login = BOT, body = "🚦 **Automerge**: Enabled." } = {}) => ({
+const pull = (number, { login = BOT, body = "🚦 **Automerge**: Enabled.", days = 1 } = {}) => ({
     number,
     title: `chore(deps): update ${number}`,
     html_url: `https://github.com/${REPO}/pull/${number}`,
     user: { login },
+    created_at: daysAgo(days),
     head: { sha: String(number).repeat(40).slice(0, 40) },
     body,
 });
-const run = (conclusion, name = "Tests") => ({ name, status: "completed", conclusion });
+const run = (conclusion, name = "Tests", days = 0) => ({ name, status: "completed", conclusion, completed_at: daysAgo(days) });
+const artifactProblem = { user: { login: BOT }, body: "### ⚠️ Artifact update problem\n\nRenovate failed to update an artifact related to this branch." };
 
 const DASHBOARD_BODY = [
     "This issue lists Renovate updates.",
@@ -64,7 +67,7 @@ const DASHBOARD_BODY = [
 
 // A repository as the API shows it. runs: the check runs of every head.
 function fakeApi(state = {}) {
-    const { alertList = [], pullList = [], runs = [run("success")], statuses = [], issues = [], disabled, fail, home = [], ahead = [], latest, releaseRuns } = state;
+    const { alertList = [], pullList = [], runs = [run("success")], statuses = [], issues = [], comments = [], disabled, fail, home = [], ahead = [], latest, releaseRuns } = state;
     const calls = [];
     const api = async (method, path, body) => {
         calls.push({ method, path, body });
@@ -82,6 +85,7 @@ function fakeApi(state = {}) {
         }
         const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1);
         const slice = (items) => (page === 1 ? items : []);
+        if (/\/issues\/\d+\/comments/.test(path)) return slice(comments);
         if (path.includes("/check-runs")) return { check_runs: slice(runs) };
         if (path.includes("/status")) return { statuses: slice(statuses) };
         if (path.includes("/pulls?")) return slice(pullList);
@@ -140,7 +144,7 @@ describe("state", () => {
 describe("pulls", () => {
     it("takes only the bot's and tells the ones merged by hand", async () => {
         const pullList = [pull(1), pull(2, { body: "🚦 **Automerge**: Disabled by config." }), pull(3, { login: "stefgo" })];
-        const found = await pulls(fakeApi({ pullList }).api, REPO, BOT);
+        const found = await pulls(fakeApi({ pullList }).api, REPO, BOT, NOW);
         assert.deepEqual(
             found.map(({ number, manual, state: s }) => ({ number, manual, state: s })),
             [
@@ -148,6 +152,42 @@ describe("pulls", () => {
                 { number: 2, manual: true, state: "green" },
             ],
         );
+    });
+});
+
+describe("a pull request Renovate does not merge", () => {
+    const reason = async (options, setup) => (await pulls(fakeApi({ pullList: [pull(1, options)], ...setup }).api, REPO, BOT, NOW))[0].stuck;
+
+    it("is reported at once when Renovate cannot build the lock file", async () => {
+        assert.match(await reason({}, { comments: [artifactProblem] }), /cannot update a file/);
+        // Someone else quoting it is no failure.
+        assert.equal(await reason({}, { comments: [{ ...artifactProblem, user: { login: "stefgo" } }] }), undefined);
+    });
+
+    it("is reported when it is green on the same commit for three days", async () => {
+        assert.match(await reason({ days: 5 }, { runs: [run("success", "Tests", GREEN_DAYS)] }), /green for 3 days/);
+        // The last check to end counts.
+        assert.equal(await reason({ days: 5 }, { runs: [run("success", "Tests", GREEN_DAYS), run("success", "Lint", 2)] }), undefined);
+    });
+
+    it("is reported when it is open for a week, however young the commit", async () => {
+        assert.match(await reason({ days: STALE_DAYS }), /open for 7 days/);
+        assert.equal(await reason({ days: STALE_DAYS - 1 }), undefined);
+    });
+
+    it("is no news when it is merged by hand, unless the lock file fails", async () => {
+        const body = "🚦 **Automerge**: Disabled by config.";
+        const found = async (setup) => (await pulls(fakeApi({ pullList: [pull(1, { body, days: 9 })], ...setup }).api, REPO, BOT, NOW))[0];
+        const waiting = await found({});
+        assert.deepEqual([waiting.manual, waiting.stuck], [true, undefined]);
+        const failing = await found({ comments: [artifactProblem] });
+        assert.equal(failing.manual, false);
+        assert.match(failing.stuck, /cannot update a file/);
+    });
+
+    it("is left to the red or missing checks", async () => {
+        assert.equal(await reason({ days: 9 }, { runs: [run("failure")] }), undefined);
+        assert.equal(await reason({ days: 9 }, { runs: [] }), undefined);
     });
 });
 
@@ -276,6 +316,12 @@ describe("needsYou", () => {
             { number: 4, title: "d", state: "running", manual: false },
         ];
         assert.deepEqual(keys([result({ pulls: open })]), [`red:${REPO}#1`, `no-checks:${REPO}#2`, `manual:${REPO}#3`]);
+    });
+
+    it("lists a stuck pull request and counts it as such, not as green", () => {
+        const results = [result({ pulls: [{ number: 1, title: "a", state: "green", manual: false, stuck: "green for 3 days" }] })];
+        assert.deepEqual(keys(results), [`stuck:${REPO}#1`]);
+        assert.match(render(results, needsYou(results), { bot: BOT, now: NOW }), /\): 1 stuck \|/);
     });
 
     it("lists a dashboard section that waits for a decision, not the schedule", () => {

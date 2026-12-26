@@ -6,7 +6,9 @@ name: Overview
 #
 # After every run of Renovate, when the dashboards and pull requests are fresh,
 # and by hand. A run of step all starts several runs of Renovate; each brings a
-# new overview, which only comments on what is new, so that costs nothing.
+# new overview, which only comments on what is new, so that costs nothing. Not
+# after the step open: it runs without automerge and writes that into the pull
+# requests, so all of them would be reported as merged by hand.
 on:
   workflow_run:
     workflows: [Renovate]
@@ -16,15 +18,16 @@ on:
 permissions:
   contents: read
 
-# The newest run reads the newest state; an older one has nothing left to say.
-concurrency:
-  group: overview
-  cancel-in-progress: true
-
 jobs:
   overview:
     name: Dependency Overview
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.display_title != 'Renovate (open)' }}
     runs-on: ubuntu-latest
+    # The newest run reads the newest state; an older one has nothing left to
+    # say. On the job, so that a skipped run cancels none.
+    concurrency:
+      group: overview
+      cancel-in-progress: true
     steps:
       # The App's token: it reaches every repository of the installation, and the
       # issue is the bot's, not the maintainer's. Reading only, except issues,

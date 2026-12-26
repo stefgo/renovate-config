@@ -7,7 +7,8 @@
 //
 // What Renovate handles on its own is only counted. What waits for a human is
 // listed at the top under "Needs you": a red pull request, one that is merged by
-// hand, one without checks (Renovate never merges it), an error or a decision in
+// hand, one without checks (Renovate never merges it), one Renovate should have
+// merged and has not, an error or a decision in
 // a dashboard, an alert without a fix, one Renovate has not fixed within a
 // week, a tag the projects use that the default branch is ahead of, a release
 // the runner started that failed, or one it holds for work of the maintainer.
@@ -31,6 +32,11 @@ export const SEVERITIES = ["critical", "high", "medium", "low"];
 // A week: the lock file refresh comes every Monday, so an alert Renovate can fix
 // is gone by then.
 export const STALE_DAYS = 7;
+// Renovate merges on the run after the checks turned green, one pull request a
+// day. Green on the same commit for three days means it tried and will not.
+export const GREEN_DAYS = 3;
+const ARTIFACT_PROBLEM = /Artifact update problem/;
+const CANNOT_UPDATE = "Renovate cannot update a file, usually the lock file, and does not merge it; see its comment there";
 // The keys of the last run's items, kept in the issue itself.
 const MARKER = /<!-- overview-attention (\[.*?\]) -->/;
 // Dashboard sections that wait for a decision or report a failure. "Awaiting
@@ -89,23 +95,48 @@ export async function alerts(api, repo, now) {
 // red, running, green, or none: a pull request with no check but Renovate's own
 // never turns green for Renovate, so it is never merged.
 export async function state(api, repo, sha) {
-    const { failed, pending, succeeded } = await checks(api, repo, sha);
-    if (failed.length) return "red";
-    if (pending.length) return "running";
-    return succeeded.some((name) => !name.startsWith("renovate/")) ? "green" : "none";
+    return (await stateSince(api, repo, sha)).state;
 }
 
-export async function pulls(api, repo, bot) {
+async function stateSince(api, repo, sha) {
+    const { failed, pending, succeeded, since: ended } = await checks(api, repo, sha);
+    if (failed.length) return { state: "red" };
+    if (pending.length) return { state: "running" };
+    return { state: succeeded.some((name) => !name.startsWith("renovate/")) ? "green" : "none", ended };
+}
+
+// Why a pull request Renovate should merge by itself stays open, if it does.
+export async function stuck(api, repo, pull, { state: current, ended }, now) {
+    if (current === "red" || current === "none") return undefined;
+    // Renovate keeps this comment as long as it cannot build the lock file, and
+    // does not merge meanwhile, however green the checks of the old commit are.
+    const comments = await pages(api, `/repos/${repo}/issues/${pull.number}/comments`);
+    if (comments.some((comment) => comment.user?.login === pull.user.login && ARTIFACT_PROBLEM.test(comment.body ?? ""))) {
+        return CANNOT_UPDATE;
+    }
+    const days = (from) => Math.floor((now - Date.parse(from)) / DAY);
+    if (current === "green" && days(ended) >= GREEN_DAYS) return `green for ${days(ended)} days, but Renovate does not merge it`;
+    if (days(pull.created_at) >= STALE_DAYS) return `open for ${days(pull.created_at)} days, Renovate does not get to merge it`;
+    return undefined;
+}
+
+export async function pulls(api, repo, bot, now) {
     const open = (await pages(api, `/repos/${repo}/pulls?state=open`)).filter((pull) => pull.user?.login === bot);
     const result = [];
     for (const pull of open) {
+        const current = await stateSince(api, repo, pull.head.sha);
+        const reason = await stuck(api, repo, pull, current, now);
+        // Renovate writes into the body whether it merges the pull request. One
+        // merged by hand may wait as long as it likes, but not with a lock file
+        // that cannot be built.
+        const manual = /\*\*Automerge\*\*: Disabled/.test(pull.body ?? "") && reason !== CANNOT_UPDATE;
         result.push({
             number: pull.number,
             title: pull.title,
             url: pull.html_url,
-            state: await state(api, repo, pull.head.sha),
-            // Renovate writes into the body whether it merges the pull request.
-            manual: /\*\*Automerge\*\*: Disabled/.test(pull.body ?? ""),
+            state: current.state,
+            stuck: manual ? undefined : reason,
+            manual,
         });
     }
     return result;
@@ -172,7 +203,7 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}) {
             results.push({
                 repo,
                 alerts: await alerts(api, repo, now),
-                pulls: await pulls(api, repo, bot),
+                pulls: await pulls(api, repo, bot, now),
                 dashboard: await dashboard(api, repo, bot),
                 lag: tags[repo] ? await tagLag(api, repo, tags[repo]) : undefined,
                 release: await releaseState(api, repo, bot, auto.includes(repo), runsApi),
@@ -227,6 +258,7 @@ export function needsYou(results) {
             if (pull.state === "red") items.push({ keys: [`red:${repo}#${pull.number}`], text: `${ref}: checks are red` });
             else if (pull.state === "none") items.push({ keys: [`no-checks:${repo}#${pull.number}`], text: `${ref}: has no checks, so Renovate does not merge it` });
             else if (pull.manual) items.push({ keys: [`manual:${repo}#${pull.number}`], text: `${ref}: is merged by hand` });
+            else if (pull.stuck) items.push({ keys: [`stuck:${repo}#${pull.number}`], text: `${ref}: ${pull.stuck}` });
         }
         for (const { heading, count } of board?.sections ?? []) {
             if (NEEDS_YOU.test(heading)) {
@@ -264,8 +296,11 @@ function pullCell(repo, open, bot) {
     if (open.length === 0) return "–";
     const query = encodeURIComponent(`is:pr is:open author:app/${bot.replace(/\[bot\]$/, "")}`);
     const tally = {};
-    for (const pull of open) tally[pull.state] = (tally[pull.state] ?? 0) + 1;
-    const parts = ["green", "running", "red", "none"].filter((key) => tally[key]).map((key) => `${tally[key]} ${key === "none" ? "without checks" : key}`);
+    for (const pull of open) {
+        const key = pull.stuck ? "stuck" : pull.state;
+        tally[key] = (tally[key] ?? 0) + 1;
+    }
+    const parts = ["green", "running", "stuck", "red", "none"].filter((key) => tally[key]).map((key) => `${tally[key]} ${key === "none" ? "without checks" : key}`);
     return `[${open.length}](${url(repo, `/pulls?q=${query}`)}): ${parts.join(", ")}`;
 }
 

@@ -35,6 +35,11 @@ describe("renovate.yml", () => {
         assert.ok(workflow.includes(`TZ=${TIME_ZONE} date +%A)" = "${RELEASE_DAY}"`));
     });
 
+    it("names the step open in the title the overview leaves out", () => {
+        assert.match(workflow, /^run-name: Renovate\$\{\{ .*format\(' \(\{0\}\)', inputs\.step\)/m);
+        assert.ok(overview.includes("workflow_run.display_title != 'Renovate (open)'"));
+    });
+
     it("runs the full Renovate version the check validates with", () => {
         const version = /renovate-version: "(\d+\.\d+\.\d+)"/.exec(workflow)[1];
         assert.equal(/--package renovate@(\S+) /.exec(check)[1], version);

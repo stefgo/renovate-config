@@ -66,7 +66,9 @@ export async function checks(api, repo, sha) {
         ...runs.filter((run) => run.conclusion === "success").map((run) => run.name),
         ...statuses.filter((status) => status.state === "success").map((status) => status.context),
     ];
-    return { failed, pending, succeeded };
+    // When the last of them ended, for a pull request that is green and stays.
+    const ended = [...runs.map((run) => run.completed_at), ...statuses.map((status) => status.updated_at)].filter(Boolean);
+    return { failed, pending, succeeded, since: ended.sort().at(-1) };
 }
 
 // Why the commit may not go to main, or undefined. No check at all is a reason

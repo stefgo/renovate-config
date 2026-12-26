@@ -234,7 +234,9 @@ or not: a repository without a renovate config shows its alerts only.
 
 - **Needs you** at the top lists only what Renovate does not settle by itself: a
   red pull request of the bot, one that is merged by hand (Python, Node), one
-  without any check (Renovate never merges it), a dashboard section that waits
+  without any check (Renovate never merges it), one Renovate should have merged
+  and has not (it cannot build the lock file, green for three days, or open for a
+  week), a dashboard section that waits
   for a decision or reports an error, an alert without a fix, an alert with a fix
   still open after a week (the lock file refresh had its chance), alerts that are
   turned off, a repository that could not be read, a tag the projects use
@@ -250,6 +252,10 @@ or not: a repository without a renovate config shows its alerts only.
 - What is **new** in *Needs you* since the last run is posted as a comment that
   names the owner, so it notifies. The rest of the issue changes quietly; the
   keys of the last run are kept in a comment at its top.
+
+A run with the step `open` brings no new overview: it runs without automerge and
+writes that into the pull requests until the next ordinary run, so all of them would
+be listed as merged by hand.
 
 The tags are named in `OVERVIEW_TAGS` in `overview.yml`: today `v1` of
 release-workflows. The projects call its workflows `@v1`, and the tag is moved by

@@ -1,4 +1,6 @@
 name: Renovate
+# The step is in the title for overview.yml, which leaves out the step open.
+run-name: Renovate${{ inputs.step && inputs.step != 'default' && format(' ({0})', inputs.step) || '' }}
 
 # One runner for every connected repository, instead of one Dependabot
 # configuration and one merge workflow per repository.
