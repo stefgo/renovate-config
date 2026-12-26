@@ -5,8 +5,9 @@
   "baseBranchPatterns": ["dev"],
   "packageRules": [
     {
-      "description": "Tailwind CSS 4 is a migration, not an update: the PostCSS plugin moved to @tailwindcss/postcss, the configuration moves into the CSS and classes were renamed. All the projects and react-ui-components are on 3, and the build fails on 4. Held below 4 until they are moved, react-ui-components first; minor and patch updates of 3 still arrive.",
+      "description": "Tailwind CSS 4 is a migration, not an update: the PostCSS plugin moved to @tailwindcss/postcss, the configuration moves into the CSS and classes were renamed. A project whose package.json names a 3 is held below 4, because its build fails on 4; minor and patch updates of 3 still arrive. Moved to 4 by hand (react-ui-components first), it is free by itself. By the text of the range, not matchCurrentVersion: Renovate finds no locked version for a workspace's own devDependency, and the hold would not apply.",
       "matchPackageNames": ["tailwindcss"],
+      "matchCurrentValue": "/^[\\^~]?3\\./",
       "allowedVersions": "<4"
     }
   ]

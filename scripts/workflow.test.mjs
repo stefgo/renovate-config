@@ -41,6 +41,16 @@ describe("renovate.yml", () => {
         assert.deepEqual(rules.filter((rule) => rule.automerge === true), []);
     });
 
+    // my-banking-manager is on Tailwind 4, the others are on 3.
+    it("holds Tailwind below 4 only where it is on 3", () => {
+        const react = JSON.parse(readFileSync(new URL("../react.json", import.meta.url), "utf8"));
+        const [rule] = react.packageRules.filter((item) => item.matchPackageNames?.includes("tailwindcss"));
+        assert.equal(rule.allowedVersions, "<4");
+        const range = new RegExp(rule.matchCurrentValue.slice(1, -1));
+        const held = ["^3.4.19", "~3.4.19", "3.4.19", "^4.0.0", "^4.3.5", "4.3.5"].filter((value) => range.test(value));
+        assert.deepEqual(held, ["^3.4.19", "~3.4.19", "3.4.19"]);
+    });
+
     it("offers every connected repository", () => {
         const block = /^      repository:\n[\s\S]*?options:\n((?:          - .+\n)+)/m.exec(workflow)[1];
         assert.deepEqual(block.match(/(?<=- ).+/g), ["all", ...connected]);

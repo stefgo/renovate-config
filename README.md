@@ -178,11 +178,13 @@ image, and they share two more rules:
   change first; a push there builds the developer image and runs its smoke test,
   so a bad update breaks that image instead of the released one. Renovate still
   reads the repository's config from the default branch.
-- **Tailwind CSS stays below 4** (`allowedVersions`). Version 4 is a migration,
+- **Tailwind CSS 3 stays below 4** (`allowedVersions`). Version 4 is a migration,
   not an update: the PostCSS plugin moved to `@tailwindcss/postcss`, the
   configuration moves into the CSS and classes were renamed, so the build of
-  every project fails on it. Minor and patch updates of 3 still arrive. The hold
-  comes off once the projects are moved, `react-ui-components` first.
+  a project on 3 fails on it. Minor and patch updates of 3 still arrive. The hold
+  applies where `package.json` names a 3 (`matchCurrentValue`): a project moved to 4
+  by hand, as `my-banking-manager` is, gets every update. `react-ui-components` has
+  to be moved before the projects that use it.
 
 #### From dev to main
 
