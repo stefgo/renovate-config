@@ -10,5 +10,13 @@
       "depNameTemplate": "renovatebot/renovate",
       "datasourceTemplate": "github-releases"
     }
+  ],
+  "packageRules": [
+    {
+      "description": "Renovate also finds renovate-version by itself and looks the image up on GHCR, which names no release date: it would skip the three-day wait. The custom manager above does the update.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/renovatebot/renovate"],
+      "enabled": false
+    }
   ]
 }
