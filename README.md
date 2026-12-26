@@ -13,8 +13,9 @@ workflow in each repository.
   and patch updates of the running system in one, all other minor and patch
   updates in a second, each major update in its own.
 - **Merges** a pull request itself, squashed, on the first run after *every*
-  check on it is green — usually Tuesday's. A red pull request stays open for a human, and so does an update of
-  the Python or Node version — in a workflow, in `.nvmrc` or in a Dockerfile.
+  check on it is green — usually Tuesday's. A red pull request stays open for a human, and so do an update of
+  the Python or Node version — in a workflow, in `.nvmrc` or in a Dockerfile — and
+  a major update of the running system.
 - **Waits** three days before it takes a release of an npm or Python package, an action
   or a pre-commit hook. Docker images and security updates do not wait.
 - **Pins** every action to a commit, with the version in a comment behind it.
@@ -104,6 +105,14 @@ workflow in each repository.
   a package's `engines` support, not the newest release, and a Node major in
   the image without the others is a project half moved. The pull request is
   opened and waits for a human.
+- No automerge for a major update of the running system (an npm `dependency`, the
+  base image of a shipped Dockerfile) — it can change what the tests do not cover,
+  and would reach the users as a patch release. That holds for a security update
+  too. The overview lists the pull request under *Needs you*: read the release
+  notes (*Compare Source* where they are empty), then *Squash and merge*. The
+  commit stays the bot's, so `dev` to `main` and the release go on by themselves.
+  Left open it holds nothing else; closed, Renovate does not propose this major
+  again. Build tools, npm itself and actions stay automatic.
 - `minimumReleaseAge: 3 days` for npm, Python packages, actions and pre-commit hooks — a hijacked maintainer account publishes
   a release that is usually found and pulled within hours. Three days keep it
   out at the cost of a slightly later update; with the Monday window most
@@ -257,7 +266,8 @@ Overview**, pinned. It runs after every run of the runner (`overview.yml`, on
 or not: a repository without a renovate config shows its alerts only.
 
 - **Needs you** at the top lists only what Renovate does not settle by itself: a
-  red pull request of the bot, one that is merged by hand (Python, Node), one
+  red pull request of the bot, one that is merged by hand (Python, Node, a major
+  update of the running system), one
   without any check (Renovate never merges it), one Renovate should have merged
   and has not (it cannot build the lock file, green for three days, or open for a
   week), a dashboard section that waits
@@ -396,7 +406,7 @@ the same workflow and waits for the checks in between:
 2. `merge` while one of them is green and the last round has moved something.
    Renovate merges about one per run and rebuilds the others, hence the rounds. A
    red pull request stays open and holds nothing; one that is merged by hand (a
-   Node major) costs a round without effect.
+   Node or runtime major) costs a round without effect.
 3. Wait for the checks on `dev`, then `promote`, under the same conditions as
    [every day](#from-dev-to-main); once more after the checks if that only merged
    `main` into `dev`. A repository without `dev` ends after step 2,

@@ -66,6 +66,12 @@
       "groupSlug": "runtime-minor-patch"
     },
     {
+      "description": "A major update of the running system can change what the tests do not cover, and would reach the users as a patch. Proposed, but merged by hand, a security update too. Same condition as the runtime rule above. Build tools, npm and actions stay automatic.",
+      "matchJsonata": ["(manager = 'npm' and depType = 'dependencies') or (manager = 'dockerfile' and $not($contains(packageFile, '.dev')))"],
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
+    {
       "description": "Python and Node versions follow what Home Assistant, the card toolchain and the engines field of a package support, not the newest release -- in the workflows, in .nvmrc and in a Dockerfile's base image alike. Proposed, but merged by hand.",
       "matchDepNames": ["python", "node"],
       "automerge": false

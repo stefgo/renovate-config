@@ -13,6 +13,7 @@ const workflow = read("renovate.yml");
 const overview = read("overview.yml");
 const list = (name, text = workflow) => JSON.parse(new RegExp(`^ *${name}: >-\\n([\\s\\S]*?\\])\\n`, "m").exec(text)[1]);
 const check = read("ci.yml");
+const preset = JSON.parse(readFileSync(new URL("../default.json", import.meta.url), "utf8"));
 const connected = list("CONNECTED_REPOSITORIES");
 
 describe("renovate.yml", () => {
@@ -25,8 +26,19 @@ describe("renovate.yml", () => {
 
     // One window a week: a limit per hour would be one per week.
     it("opens every update of a Monday", () => {
-        const preset = JSON.parse(readFileSync(new URL("../default.json", import.meta.url), "utf8"));
         assert.deepEqual([preset.schedule, preset.prHourlyLimit], [["on monday"], 0]);
+    });
+
+    // The condition stands in three rules, a preset has no variables: an update
+    // that is a fix has to be the one that is held as a major.
+    it("leaves a major update of the running system to a human", () => {
+        const rules = preset.packageRules;
+        const [runtime] = rules.filter((rule) => rule.postUpgradeTasks);
+        const same = rules.filter((rule) => String(rule.matchJsonata) === String(runtime.matchJsonata));
+        assert.equal(same.length, rules.filter((rule) => rule.matchJsonata).length);
+        const [major, ...others] = same.filter((rule) => "automerge" in rule);
+        assert.deepEqual([major.matchUpdateTypes, major.automerge, others], [["major"], false, []]);
+        assert.deepEqual(rules.filter((rule) => rule.automerge === true), []);
     });
 
     it("offers every connected repository", () => {
