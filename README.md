@@ -64,9 +64,11 @@ workflow in each repository.
 
 ### Why the preset looks the way it does
 
-- `platformAutomerge: false` — the repositories have no branch protection, so
-  GitHub's native auto-merge would merge at once without waiting for checks.
-  Renovate checks the status itself and merges on its next run.
+- `platformAutomerge: false` — no repository requires a check before a merge, so
+  GitHub's native auto-merge would merge at once without waiting for one.
+  Renovate checks the status itself and merges on its next run. The branch rules
+  there are only forbid deleting and force-pushing
+  (see [Connecting a repository](#connecting-a-repository)).
 - `semanticCommitType: chore` for npm, pip and pre-commit — a `fix` commit cuts a
   patch release, and a build tool, a test or a linter changes nothing a user
   runs. The runtime rule below makes what does reach the running system a `fix`.
@@ -297,6 +299,18 @@ or not: a repository without a renovate config shows its alerts only.
   names the owner, so it notifies. The rest of the issue changes quietly; the
   keys of the last run are kept in a comment at its top.
 
+A run with the step `open` brings no new overview: it runs without automerge and
+writes that into the pull requests until the next ordinary run, so all of them would
+be listed as merged by hand.
+
+The tags are named in `OVERVIEW_TAGS` in `overview.yml`: today `v1` of
+release-workflows. The projects call its workflows `@v1`, and the tag is moved by
+hand, so what Renovate merges there reaches them only once it is moved. The item
+comes once, when the tag starts to lag, and lists the newest commits.
+
+A repository that cannot be read shows in the issue and turns the run red.
+Edits to the issue are overwritten; a closed one is replaced by a new one on the next run.
+
 #### The released images
 
 Before each overview a job of its own scans the images of the released projects with
@@ -314,18 +328,6 @@ refresh at the latest. A scan that failed is listed too, it is not a clean one.
 The job gets no secret: the scanner is foreign code, and the images are public. The
 images of each project stand in `IMAGES` in `overview.yml`.
 
-A run with the step `open` brings no new overview: it runs without automerge and
-writes that into the pull requests until the next ordinary run, so all of them would
-be listed as merged by hand.
-
-The tags are named in `OVERVIEW_TAGS` in `overview.yml`: today `v1` of
-release-workflows. The projects call its workflows `@v1`, and the tag is moved by
-hand, so what Renovate merges there reaches them only once it is moved. The item
-comes once, when the tag starts to lag, and lists the newest commits.
-
-A repository that cannot be read shows in the issue and turns the run red.
-Edits to the issue are overwritten; a closed one is replaced by a new one on the next run.
-
 ## Connecting a repository
 
 1. Add the repository to the GitHub App's installation
@@ -342,9 +344,16 @@ Edits to the issue are overwritten; a closed one is replaced by a new one on the
 4. Add the repository to `CONNECTED_REPOSITORIES` in the workflow and to the
    options of its input `repository` (a test compares the two), and a React
    project to `PROMOTE_REPOSITORIES` as well, in both workflows. A project the runner is to release
-   goes into `RELEASE_REPOSITORIES` and `OVERVIEW_RELEASE_REPOSITORIES`.
+   goes into `RELEASE_REPOSITORIES` and `OVERVIEW_RELEASE_REPOSITORIES`, and its
+   images into `IMAGES` in `overview.yml`.
 5. Turn on *Dependabot alerts* and leave *Dependabot security updates* off
    (see [Setup of the runner](#setup-of-the-runner)).
+6. Add a branch rule for the default branch, and for `dev` where updates go there,
+   that forbids deleting and force-pushing (*Settings → Rules → Rulesets*), as every
+   public repository has. Not more: a rule that asks for a pull request would
+   stop `dev` to `main`, which pushes, and that rule or one that asks for a check
+   would stop the release, which pushes a commit of its own. A private repository
+   needs GitHub Pro for rules, so `vps-zeus` has none.
 
 Renovate merges only what a check has passed: a repository whose pull requests
 start no workflow gets its updates proposed, never merged, and they show in the
@@ -409,7 +418,7 @@ one does. The inputs narrow it:
   | `release` | Only the releases, on any day |
   | `all` | `open`, `merge` and `promote` in turn, see below |
 
-- **`ignore_schedule`** — open updates now instead of on Monday. The three days an npm release
+- **`ignore_schedule`** — open updates now instead of on Monday. The three days a release
   has to wait still apply. For single updates, tick them in the repository's
   Dependency Dashboard issue instead; the next run opens them.
 - **`promote_dry_run`** — only show what `dev` to `main` would move. Renovate
