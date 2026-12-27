@@ -57,8 +57,10 @@ workflow in each repository.
 | `scripts/run-all.mjs` | Takes one repository through all steps with a single start |
 | `scripts/images.mjs` | Finds the vulnerabilities a release would remove from the released images |
 | `scripts/overview.mjs` | Writes the Dependency Overview issue |
+| `scripts/rebuild.mjs` | Starts the regular image build of a quiet repository and waits for it |
 | `.github/workflows/renovate.yml` | The runner, daily, twice on Monday, and on demand |
 | `.github/workflows/overview.yml` | The overview, after every run of the runner and on demand |
+| `.github/workflows/rebuild.yml` | The regular image builds of keepalived and samba-ad |
 | `.github/workflows/ci.yml` | Tests the scripts and validates the presets |
 | `renovate.json` | This repository's own config, so the runner's actions stay current too |
 
@@ -288,7 +290,8 @@ or not: a repository without a renovate config shows its alerts only.
   maintainer (once per release tag), a released image with vulnerabilities a new
   release would remove ([see below](#the-released-images)), a `main` and a `dev` that have each had
   commits of their own for two days (a conflict; not where the maintainer works on
-  `dev`), and an app that cannot read *Actions*.
+  `dev`), a workflow GitHub has disabled because the repository had no activity
+  for 60 days, and an app that cannot read *Actions*.
 - **Repositories** below: the open alerts by severity, the bot's pull requests
   and their checks, what the Dependency Dashboard holds, and the **release**:
   the last one and what waits since. For a project the runner releases it names
@@ -327,6 +330,23 @@ refresh at the latest. A scan that failed is listed too, it is not a clean one.
 
 The job gets no secret: the scanner is foreign code, and the images are public. The
 images of each project stand in `IMAGES` in `overview.yml`.
+
+## Rebuilding images
+
+GitHub disables the schedules of a public repository after 60 days without
+activity. In `keepalived` and `samba-ad` such a schedule kept the image current, and
+both change seldom. `rebuild.yml` starts these builds from here instead, where the
+updates keep the repository active:
+
+- **samba-ad**, daily: its `rebuild.yml`, which looks for updates and builds the last
+  release again only if there are any.
+- **keepalived**, on Mondays: its `build.yml`.
+
+The run waits for the build and fails with it, because nobody is notified of a
+failed run the app started. By hand: Actions → *Rebuild images* → *Run workflow*.
+The app has to be installed on the repository; it need not be connected to
+Renovate. A further image goes into `TARGETS` in `scripts/rebuild.mjs` and into
+`rebuild.yml` (a test compares them).
 
 ## Connecting a repository
 
@@ -375,7 +395,7 @@ opened with `GITHUB_TOKEN` start no workflows, so their checks would never run.
   the repositories of the run: the chosen one, or the list of
   `CONNECTED_REPOSITORIES`. A repository on that list the app is not installed on
   fails the whole run. The overview asks for a token with only the reading ones and
-  Issues. Actions starts the releases and shows the overview whether one runs or
+  Issues. Actions starts the releases and the [image builds](#rebuilding-images) and shows the overview whether one runs or
   failed; without it the releases fail on Thursdays and the overview says so under
   *Needs you*, the rest goes on. No webhook. Without *Dependabot alerts*
   Renovate cannot see a vulnerability and opens no security update. Without

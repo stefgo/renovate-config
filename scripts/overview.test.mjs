@@ -6,6 +6,7 @@ import { apart, scanned,
     TITLE,
     alerts,
     collect,
+    disabled,
     needsYou,
     newItems,
     previousKeys,
@@ -67,7 +68,7 @@ const DASHBOARD_BODY = [
 
 // A repository as the API shows it. runs: the check runs of every head.
 function fakeApi(state = {}) {
-    const { alertList = [], pullList = [], runs = [run("success")], statuses = [], issues = [], comments = [], disabled, fail, home = [], ahead = [], latest, releaseRuns } = state;
+    const { alertList = [], pullList = [], runs = [run("success")], statuses = [], issues = [], comments = [], disabled, fail, home = [], ahead = [], latest, releaseRuns, workflows = [] } = state;
     const calls = [];
     const api = async (method, path, body) => {
         calls.push({ method, path, body });
@@ -78,6 +79,7 @@ function fakeApi(state = {}) {
             if (!latest) throw new Error(`GET ${path}: 404 {"message":"Not Found"}`);
             return { tag_name: latest, html_url: `https://github.com/${REPO}/releases/tag/${latest}` };
         }
+        if (/\/actions\/workflows\?/.test(path)) return { workflows };
         if (path.includes("/actions/workflows/release.yml/runs")) return { workflow_runs: releaseRuns ?? [] };
         if (path.includes("/dependabot/alerts")) {
             if (disabled) throw new Error(`GET ${path}: 403 {"message":"Dependabot alerts are disabled for this repository."}`);
@@ -337,6 +339,32 @@ describe("releaseCell", () => {
         const held = { ...base, auto: true, action: "hold", reason: "red: Lint", failed: { id: 7, url: "https://run" } };
         assert.equal(show(held), `[v1.0.0](https://r) · ${compare}, held: red: Lint · [last release failed](https://run)`);
         assert.equal(show({ ...base, auto: true, action: "none", ahead: 0, fixes: 0 }), "[v1.0.0](https://r) · up to date");
+    });
+});
+
+describe("a workflow GitHub has disabled", () => {
+    const workflows = [
+        { name: "Tests", path: ".github/workflows/test.yml", state: "active" },
+        { name: "Prune Registry", path: ".github/workflows/cleanup.yml", state: "disabled_inactivity" },
+        { name: "Probe", path: ".github/workflows/probe.yml", state: "disabled_manually" },
+    ];
+
+    it("is told from one disabled by hand", async () => {
+        assert.deepEqual(await disabled(fakeApi({ workflows }).api, REPO), [{ name: "Prune Registry", file: "cleanup.yml" }]);
+    });
+
+    it("needs you, in every repository", async () => {
+        const { api } = fakeApi({ workflows });
+        const [item, ...others] = needsYou(await collect(api, [REPO], BOT, NOW, {}, { runsApi: api }));
+        assert.deepEqual(others, []);
+        assert.deepEqual(item.keys, [`disabled:${REPO}:cleanup.yml`]);
+        assert.match(item.text, /\/actions\/workflows\/cleanup\.yml\).*"Prune Registry".*Enable workflow/);
+    });
+
+    it("is not asked for without the Actions permission", async () => {
+        const { api, calls } = fakeApi({ workflows });
+        await collect(api, [REPO], BOT, NOW);
+        assert.ok(!calls.some(({ path }) => path.includes("/actions/")));
     });
 });
 

@@ -6,6 +6,7 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { RELEASE_DAY, TIME_ZONE } from "./release.mjs";
+import { TARGETS } from "./rebuild.mjs";
 import { STEPS } from "./run-all.mjs";
 
 const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
@@ -114,5 +115,27 @@ describe("renovate.yml", () => {
         const values = [...expression.matchAll(/'(\{.*?\})'/g)].map(([, json]) => JSON.parse(json));
         const schedule = { schedule: ["at any time"] };
         assert.deepEqual(values, [{ automerge: false, ...schedule }, { automerge: false }, schedule, {}]);
+    });
+});
+
+describe("rebuild.yml", () => {
+    const rebuild = read("rebuild.yml");
+    const names = Object.keys(TARGETS).map((repo) => repo.split("/")[1]);
+
+    it("offers and builds the targets of the script", () => {
+        assert.deepEqual(/^ *options: \[(.+)\]/m.exec(rebuild)[1].split(", "), ["all", ...names]);
+        assert.ok(rebuild.includes(`|| '${JSON.stringify(names).replace(",", ", ")}')`));
+    });
+
+    it("compares with the schedules it has", () => {
+        const crons = rebuild.match(/(?<=- cron: ").+(?=")/g);
+        const compared = [...rebuild.matchAll(/github\.event\.schedule == '(.+?)'/g)].map(([, cron]) => cron);
+        assert.deepEqual(crons, compared);
+    });
+
+    it("limits the token to one repository and to Actions", () => {
+        const [, token] = rebuild.split("uses: actions/create-github-app-token@");
+        assert.match(token, /^ *repositories: \$\{\{ matrix\.repository \}\}$/m);
+        assert.deepEqual(token.match(/permission-.+/g), ["permission-actions: write"]);
     });
 });

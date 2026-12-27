@@ -1,0 +1,67 @@
+name: Rebuild images
+
+# Starts the regular image builds of repositories that change seldom, see
+# scripts/rebuild.mjs: GitHub would disable a schedule of their own after 60 days
+# without activity. Every day the check for updates of samba-ad, on Mondays the
+# build of keepalived. Red when the build there failed.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+      timezone: Europe/Berlin
+    - cron: "47 3 * * 1"
+      timezone: Europe/Berlin
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Which image
+        type: choice
+        options: [all, keepalived, samba-ad]
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    name: ${{ matrix.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # Anything but the daily schedule builds both, unless one is chosen.
+        repository: >-
+          ${{ fromJSON(github.event.schedule == '17 3 * * *' && '["samba-ad"]'
+          || github.event.schedule == '47 3 * * 1' && '["keepalived"]'
+          || inputs.repository && inputs.repository != 'all' && format('["{0}"]', inputs.repository)
+          || '["keepalived", "samba-ad"]') }}
+    concurrency:
+      group: rebuild-${{ matrix.repository }}
+      cancel-in-progress: false
+    steps:
+      # Starts workflows in this one repository, nothing more.
+      - name: Create app token
+        id: app
+        uses: actions/create-github-app-token@v3.5.0
+        with:
+          client-id: ${{ vars.RENOVATE_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ matrix.repository }}
+          permission-actions: write
+
+      - name: Checkout the script
+        uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+
+      - name: Start the build and wait for it
+        run: node scripts/rebuild.mjs
+        env:
+          REBUILD_TOKEN: ${{ steps.app.outputs.token }}
+          REBUILD_REPOSITORY: ${{ github.repository_owner }}/${{ matrix.repository }}

@@ -11,7 +11,8 @@
 // merged and has not, an error or a decision in
 // a dashboard, an alert without a fix, one Renovate has not fixed within a
 // week, a tag the projects use that the default branch is ahead of, a release
-// the runner started that failed, or one it holds for work of the maintainer.
+// the runner started that failed, one it holds for work of the maintainer, or a
+// workflow GitHub has disabled because the repository was quiet for 60 days.
 // An item that was not there on the last run is posted as a comment as well, so
 // it notifies; the rest of the issue changes quietly.
 //
@@ -218,6 +219,13 @@ export async function releaseState(api, repo, bot, auto, runsApi) {
     return { auto, ...decision, failed: failed ? { id: last.id, url: last.html_url } : undefined, unreadable: !runsApi };
 }
 
+// The workflows GitHub has disabled because nothing happened in the repository for
+// 60 days: [{ name, file }]. One disabled by hand is a decision and not listed.
+export async function disabled(api, repo) {
+    const list = await pages(api, `/repos/${repo}/actions/workflows`, (body) => body.workflows);
+    return list.filter(({ state: current }) => current === "disabled_inactivity").map(({ name, path }) => ({ name, file: path.split("/").at(-1) }));
+}
+
 // Every repository, whatever becomes of the others. tags names, per
 // repository, a tag that is moved by hand; release.auto the projects the runner
 // releases, release.runsApi what reads their release runs.
@@ -234,6 +242,7 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}, pro
                 lag: tags[repo] ? await tagLag(api, repo, tags[repo]) : undefined,
                 apart: promoted.includes(repo) ? daysSince(await apart(api, repo, bot), now) : undefined,
                 release: await releaseState(api, repo, bot, auto.includes(repo), runsApi),
+                disabled: runsApi ? await disabled(runsApi, repo) : [],
             });
         } catch (error) {
             results.push({ repo, error: error.message });
@@ -246,7 +255,7 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}, pro
 // new; one item may stand for several alerts.
 export function needsYou(results) {
     const items = [];
-    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, apart: days, release, images } of results) {
+    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, apart: days, release, images, disabled: asleep = [] } of results) {
         const link = `[${short(repo)}](${url(repo)})`;
         if (error) {
             items.push({ keys: [`error:${repo}`], text: `${link}: could not be read — ${cell(error).slice(0, 200)}` });
@@ -270,6 +279,12 @@ export function needsYou(results) {
         }
         if (found.disabled) {
             items.push({ keys: [`alerts-off:${repo}`], text: `${link}: Dependabot alerts are off ([turn on](${url(repo, "/settings/security_analysis")}))` });
+        }
+        for (const { name, file } of asleep) {
+            items.push({
+                keys: [`disabled:${repo}:${file}`],
+                text: `[${short(repo)}](${url(repo, `/actions/workflows/${file}`)}): GitHub has disabled "${cell(name)}" after 60 days without activity. Open it and choose *Enable workflow*.`,
+            });
         }
         // One key per failed run, so that each failure notifies once.
         if (release?.failed) {
