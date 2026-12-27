@@ -326,11 +326,12 @@ jobs:
             [{"matchHost": "npm.pkg.github.com", "hostType": "npm", "token": "${{ secrets.GITHUB_TOKEN }}"}]
           # NPM_CONFIG_ALLOW_REMOTE works around npm 12 up to 12.2.3: building a
           # lock file alone, it takes a registry package with bundled dependencies
-          # (@tailwindcss/oxide-wasm32-wasi) for a foreign address, and the refresh
-          # ends in EALLOWREMOTE (npm/cli#9800, fixed after
-          # 12.2.3). It holds for Renovate only: npm ci in a project's checks
-          # still refuses a foreign address. Remove it once the projects are on
-          # an npm with the fix.
+          # (@tailwindcss/oxide-wasm32-wasi in my-banking-manager, npm itself in
+          # release-workflows) for a foreign address, and the refresh ends in
+          # EALLOWREMOTE (npm/cli#9800, fixed after 12.2.3). It holds for
+          # Renovate only: npm ci in a project's checks still refuses a foreign
+          # address. Remove it once the projects, release-workflows included,
+          # are refreshed with an npm that has the fix.
           RENOVATE_CUSTOM_ENV_VARIABLES: >-
             {"NPM_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "NPM_CONFIG_ALLOW_REMOTE": "all"}
           # A repository takes part only with its own renovate config; there
