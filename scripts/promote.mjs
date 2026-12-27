@@ -53,6 +53,23 @@ async function pages(api, path, list) {
     }
 }
 
+// The commits head has and base has not, oldest first, over as many pages as it
+// takes. complete is false when head moved in between or a page fell short: what
+// was not read is unknown, not fine.
+export async function compared(api, repo, base, head) {
+    const path = `/repos/${repo}/compare/${encodeURIComponent(base)}...${head}?per_page=${PER_PAGE}`;
+    const { ahead_by: ahead, behind_by: behind, commits: first = [] } = await api("GET", path);
+    const commits = [...first];
+    let same = true;
+    for (let page = 2, last = first; same && commits.length < ahead && last.length === PER_PAGE; page += 1) {
+        const next = await api("GET", `${path}&page=${page}`);
+        same = next.ahead_by === ahead;
+        last = next.commits;
+        commits.push(...last);
+    }
+    return { ahead, behind, commits, complete: same && commits.length === ahead };
+}
+
 // What the checks of a commit say. A status is a check of the older kind.
 export async function checks(api, repo, sha) {
     const runs = await pages(api, `/repos/${repo}/commits/${sha}/check-runs`, (body) => body.check_runs);
@@ -97,15 +114,12 @@ export async function decide(api, repo, bot) {
     // what is moved to main has to be what was checked.
     const { object } = await api("GET", `/repos/${repo}/git/ref/heads/${FROM}`);
     const { sha } = object;
-    const compare = await api("GET", `/repos/${repo}/compare/${TO}...${sha}?per_page=${PER_PAGE}`);
+    const { ahead, behind, commits, complete } = await compared(api, repo, TO, sha);
 
-    if (compare.ahead_by === 0) return { action: "none", reason: `${FROM} has nothing new` };
-    // Only a page of the commits was read; the rest is unknown, not fine.
-    if (compare.commits.length !== compare.ahead_by) {
-        return { action: "hold", reason: `${compare.ahead_by} commits are too many to check` };
-    }
+    if (ahead === 0) return { action: "none", reason: `${FROM} has nothing new` };
+    if (!complete) return { action: "hold", reason: `not all of the ${ahead} commits could be read` };
 
-    const foreign = foreignTo(bot, compare.commits);
+    const foreign = foreignTo(bot, commits);
     if (foreign.length) {
         const [first] = foreign;
         const subject = first.commit.message.split("\n")[0];
@@ -113,13 +127,13 @@ export async function decide(api, repo, bot) {
     }
 
     // Nobody works on dev, so taking main in disturbs no one.
-    if (compare.behind_by > 0) {
-        return { action: "merge", reason: `${compare.behind_by} commit(s) of ${TO} that ${FROM} did not have, ${TO} follows after the checks` };
+    if (behind > 0) {
+        return { action: "merge", reason: `${behind} commit(s) of ${TO} that ${FROM} did not have, ${TO} follows after the checks` };
     }
 
     const reason = await notGreen(api, repo, sha);
     if (reason) return { action: "hold", reason };
-    return { action: "promote", sha, reason: `${compare.ahead_by} commit(s), up to ${sha.slice(0, 7)}` };
+    return { action: "promote", sha, reason: `${ahead} commit(s), up to ${sha.slice(0, 7)}` };
 }
 
 // force: false makes GitHub refuse anything but a fast forward, should main

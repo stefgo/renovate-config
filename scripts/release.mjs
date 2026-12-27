@@ -15,7 +15,7 @@
 
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { FROM, TO, cell, githubApi, notGreen, selected } from "./promote.mjs";
+import { FROM, TO, cell, compared, githubApi, notGreen, selected } from "./promote.mjs";
 
 // Monday opens the pull requests, the runs after that merge them about one a
 // run, and the run after a merge brings it from dev on to main. Thursday takes
@@ -24,7 +24,6 @@ export const RELEASE_DAY = "Thursday";
 export const TIME_ZONE = "Europe/Berlin";
 export const WORKFLOW = "release.yml";
 export const NOTES = ".release/next.md";
-const PER_PAGE = 100;
 
 const subject = (commit) => commit.commit.message.split("\n")[0];
 export const isFix = (message) => /^fix\(deps\)!?:/.test(message);
@@ -73,15 +72,8 @@ export async function lastRelease(api, repo) {
 
 // What main holds since a tag: { ahead, commits, fixes, complete }.
 export async function since(api, repo, tag) {
-    const compare = await api("GET", `/repos/${repo}/compare/${encodeURIComponent(tag)}...${TO}?per_page=${PER_PAGE}`);
-    const commits = compare.commits ?? [];
-    return {
-        ahead: compare.ahead_by,
-        commits,
-        fixes: commits.filter((commit) => isFix(subject(commit))).length,
-        // Only a page of the commits was read; the rest is unknown, not fine.
-        complete: commits.length === compare.ahead_by,
-    };
+    const { ahead, commits, complete } = await compared(api, repo, tag, TO);
+    return { ahead, commits, complete, fixes: commits.filter((commit) => isFix(subject(commit))).length };
 }
 
 // The project's recent release runs, newest first, or null without a release.yml.
@@ -128,7 +120,7 @@ export async function decide(api, repo, bot, { runs } = {}) {
     const base = { tag, url, next: nextVersion(tag), ahead: found.ahead, fixes: found.fixes };
     const hold = (reason, extra = {}) => ({ ...base, action: "hold", reason, ...extra });
 
-    if (!found.complete) return hold(`${found.ahead} commits since ${tag} are too many to check`);
+    if (!found.complete) return hold(`not all of the ${found.ahead} commits since ${tag} could be read`);
     if (found.fixes === 0) {
         return { ...base, action: "none", reason: found.ahead ? `nothing to release since ${tag}, no fix(deps)` : "up to date" };
     }

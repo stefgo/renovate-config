@@ -45,7 +45,7 @@ function fakeApi(state = {}) {
             if (noDev) throw notFound(path);
             return { ahead_by: devAhead, behind_by: 0, commits: [] };
         }
-        if (path.includes("/compare/")) return { ahead_by: ahead, commits };
+        if (path.includes("/compare/")) return { ahead_by: ahead, commits: commits.slice((page - 1) * 100, page * 100) };
         if (path.includes("/check-runs")) return { check_runs: slice(runs) };
         if (path.includes("/status")) return { statuses: [] };
         if (path.includes("/contents/.release/next.md")) {
@@ -102,6 +102,13 @@ describe("helpers", () => {
 });
 
 describe("decide", () => {
+    it("finds the maintainer's commit behind the first hundred", async () => {
+        const commits = [...Array.from({ length: 100 }, () => commit()), commit("feat: Mine", { login: "stefgo" })];
+        const { foreign, fixes, reason } = await decision({ commits });
+        assert.deepEqual([foreign, fixes], [true, 100]);
+        assert.match(reason, /^1 commit\(s\) not from .* "feat: Mine"$/);
+    });
+
     it("releases green fixes of the bot", async () => {
         const result = await decision();
         assert.equal(result.action, "release");
@@ -122,8 +129,8 @@ describe("decide", () => {
         assert.match(chores.reason, /nothing to release since v1\.4\.2/);
     });
 
-    it("holds more commits than one page shows", async () => {
-        await held({ ahead: 101 }, /101 commits since v1\.4\.2 are too many/);
+    it("holds when not every commit could be read", async () => {
+        await held({ ahead: 101 }, /not all of the 101 commits since v1\.4\.2 could be read/);
     });
 
     it("holds work of the maintainer and says it is theirs", async () => {

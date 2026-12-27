@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { decide, promote, promoteAll, selected, summary } from "./promote.mjs";
+import { compared, decide, promote, promoteAll, selected, summary } from "./promote.mjs";
 
 const BOT = "stefgo-renovate[bot]";
 const REPO = "stefgo/example";
@@ -44,6 +44,33 @@ async function held(state, pattern) {
     assert.match(reason, pattern);
 }
 
+describe("compared", () => {
+    // total commits in pages of 100; moved: how far head is from the second page on.
+    const read = async (total, { moved = total, missing = 0 } = {}) => {
+        const paths = [];
+        const api = async (method, path) => {
+            paths.push(path);
+            const page = Number(/&page=(\d+)/.exec(path)?.[1] ?? 1);
+            const all = Array.from({ length: total - missing }, (_, index) => index);
+            return { ahead_by: page === 1 ? total : moved, behind_by: 3, commits: all.slice((page - 1) * 100, page * 100) };
+        };
+        return { ...(await compared(api, REPO, "v1.0.0", "main")), paths };
+    };
+
+    it("reads every page, and no more than there are", async () => {
+        for (const [total, requests] of [[0, 1], [100, 1], [101, 2], [250, 3]]) {
+            const { ahead, behind, commits, complete, paths } = await read(total);
+            assert.deepEqual([ahead, behind, complete, paths.length], [total, 3, true, requests]);
+            assert.deepEqual(commits, Array.from({ length: total }, (_, index) => index));
+        }
+    });
+
+    it("is not complete when a page falls short or head moves meanwhile", async () => {
+        assert.equal((await read(250, { missing: 1 })).complete, false);
+        assert.equal((await read(250, { moved: 251 })).complete, false);
+    });
+});
+
 describe("decide", () => {
     it("promotes green commits of the bot", async () => {
         assert.deepEqual(await decision(), { action: "promote", sha: SHA, reason: "1 commit(s), up to aaaaaaa" });
@@ -67,7 +94,7 @@ describe("decide", () => {
 
     it("holds a commit that only claims to be the bot's", () => held({ commits: [commit(BOT, { verified: false })] }, /not from/));
 
-    it("holds when not every commit could be read", () => held({ ahead: 101 }, /too many/));
+    it("holds when not every commit could be read", () => held({ ahead: 101 }, /not all of the 101 commits/));
 
     it("holds on a red check", () => held({ runs: [run("success"), run("failure", "Test")] }, /^red: Test$/));
 
