@@ -55,6 +55,7 @@ workflow in each repository.
 | `scripts/promote.mjs` | Moves `main` of the React projects to `dev` |
 | `scripts/release.mjs` | Starts the patch release of a project whose `main` holds updates of the bot alone |
 | `scripts/run-all.mjs` | Takes one repository through all steps with a single start |
+| `scripts/images.mjs` | Finds the vulnerabilities a release would remove from the released images |
 | `scripts/overview.mjs` | Writes the Dependency Overview issue |
 | `.github/workflows/renovate.yml` | The runner, daily, twice on Monday, and on demand |
 | `.github/workflows/overview.yml` | The overview, after every run of the runner and on demand |
@@ -169,6 +170,10 @@ security update or not, is still a `fix(deps)`. A vulnerability whose fix no
 range allows stays open and shows in the overview, where it needs an `overrides`
 entry or a major update by hand.
 
+The refresh fixes `main`, not what people run: it cuts no release, and the alert on
+GitHub is gone while the released image still has the old package. So the overview
+looks at the images themselves ([The released images](#the-released-images)).
+
 ### The React projects (`react.json`)
 
 dns-provider-manager and its siblings are npm workspaces that ship a container
@@ -278,7 +283,8 @@ or not: a repository without a renovate config shows its alerts only.
   turned off, a repository that could not be read, a tag the projects use
   that its default branch is ahead of, a release the runner started that failed,
   a project the runner releases whose `fix(deps)` wait behind work of the
-  maintainer (once per release tag), a `main` and a `dev` that have each had
+  maintainer (once per release tag), a released image with vulnerabilities a new
+  release would remove ([see below](#the-released-images)), a `main` and a `dev` that have each had
   commits of their own for two days (a conflict; not where the maintainer works on
   `dev`), and an app that cannot read *Actions*.
 - **Repositories** below: the open alerts by severity, the bot's pull requests
@@ -290,6 +296,23 @@ or not: a repository without a renovate config shows its alerts only.
 - What is **new** in *Needs you* since the last run is posted as a comment that
   names the owner, so it notifies. The rest of the issue changes quietly; the
   keys of the last run are kept in a comment at its top.
+
+#### The released images
+
+Before each overview a job of its own scans the images of the released projects with
+Trivy (`scripts/images.mjs`), `:latest` and `:main`. A project is listed when
+`:latest` has a high or critical vulnerability with a fix that `:main` no longer
+has: a release removes exactly these. That covers the Debian packages of the base
+image as well, which no alert on GitHub knows. The item comes once per release. To
+settle it, write a line in `.release/next.md` and start the release by hand.
+
+What `:main` still has is not listed, a release would not change it, nor is the npm
+that comes with the node image, which nothing calls in a container. `:main` is built
+on every push, so a fix of the base image shows after the next one, the weekly
+refresh at the latest. A scan that failed is listed too, it is not a clean one.
+
+The job gets no secret: the scanner is foreign code, and the images are public. The
+images of each project stand in `IMAGES` in `overview.yml`.
 
 A run with the step `open` brings no new overview: it runs without automerge and
 writes that into the pull requests until the next ordinary run, so all of them would

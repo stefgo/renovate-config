@@ -9,6 +9,14 @@
       "matchStrings": ["renovate-version: \"(?<currentValue>[\\d.]+)\"", "--package renovate@(?<currentValue>[\\d.]+) "],
       "depNameTemplate": "renovatebot/renovate",
       "datasourceTemplate": "github-releases"
+    },
+    {
+      "description": "The scanner of the released images.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/overview\\.yml$/"],
+      "matchStrings": ["version: \"(?<currentValue>v[\\d.]+)\""],
+      "depNameTemplate": "aquasecurity/trivy",
+      "datasourceTemplate": "github-releases"
     }
   ],
   "packageRules": [

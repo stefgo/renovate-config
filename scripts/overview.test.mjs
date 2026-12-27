@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { apart,
+import { apart, scanned,
     GREEN_DAYS,
     STALE_DAYS,
     TITLE,
@@ -244,6 +244,27 @@ describe("main and dev apart", () => {
         const [item] = of(2);
         assert.deepEqual(item.keys, [`apart:${REPO}`]);
         assert.match(item.text, /git merge origin\/main/);
+    });
+});
+
+describe("the released images", () => {
+    const of = (images) => needsYou([{ repo: REPO, alerts: { open: [] }, release: { tag: "v1.0.0" }, images }]);
+    const found = ["a", "b", "c", "d"].map((name) => ({ name, id: "CVE-1", severity: name === "d" ? "critical" : "high" }));
+
+    it("need a release, once per tag", () => {
+        const [item, ...others] = of({ gaps: found });
+        assert.deepEqual([item.keys, others], [[`image:${REPO}:v1.0.0`], []]);
+        assert.match(item.text, /image of v1\.0\.0 has 1 vulnerabilities \(critical\).* — a, b, c and 1 more\. Write a line/);
+        assert.deepEqual(of({ gaps: [] }), []);
+        assert.deepEqual(of(undefined), []);
+    });
+
+    it("are not taken for clean when the scan is missing", () => {
+        const repos = [REPO, "stefgo/other"];
+        const images = scanned("no-such-file.json", repos);
+        const items = needsYou(repos.map((repo) => ({ repo, alerts: { open: [] }, images: images[repo] })));
+        assert.deepEqual(items.map(({ keys }) => keys), [["image-scan"]]);
+        assert.match(items[0].text, /example, other could not be scanned — there is no result/);
     });
 });
 

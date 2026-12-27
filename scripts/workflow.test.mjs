@@ -67,6 +67,19 @@ describe("renovate.yml", () => {
         assert.deepEqual(list("OVERVIEW_PROMOTE_REPOSITORIES", overview), list("PROMOTE_REPOSITORIES"));
     });
 
+    it("scans the images of every project that is released", () => {
+        const images = JSON.parse(/^ *IMAGES: >-\n([\s\S]*?^ *\})\n/m.exec(overview)[1]);
+        assert.deepEqual(Object.keys(images), list("RELEASE_REPOSITORIES"));
+        assert.ok(Object.values(images).every((names) => names.length));
+    });
+
+    it("gives the scanner no secret", () => {
+        const job = /^  images:\n[\s\S]*?(?=^  overview:)/m.exec(overview)[0];
+        assert.ok(job.includes("setup-trivy@"));
+        assert.doesNotMatch(job, /secrets\.|app-token|permissions:/);
+        assert.match(overview, /^permissions:\n  contents: read\n\njobs:/m);
+    });
+
     it("asks for the release day the script names", () => {
         assert.ok(workflow.includes(`TZ=${TIME_ZONE} date +%A)" = "${RELEASE_DAY}"`));
     });

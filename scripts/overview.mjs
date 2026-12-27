@@ -21,7 +21,7 @@
 // Runs in .github/workflows/overview.yml after every run of Renovate, when the
 // dashboards are fresh. Plain Node, nothing to install.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { FROM, TO, cell, checks, foreignTo, githubApi } from "./promote.mjs";
 import { decide, lastRelease, nextReleaseDay, releaseRuns, since } from "./release.mjs";
@@ -145,6 +145,18 @@ export async function pulls(api, repo, bot, now) {
     return result;
 }
 
+// What scripts/images.mjs found, from its file. A scan that did not come to an end
+// is reported, not taken for a clean one.
+export function scanned(file, repos) {
+    let found = {};
+    try {
+        found = file ? JSON.parse(readFileSync(file, "utf8")) : {};
+    } catch {
+        // Told below, for every project it says nothing about.
+    }
+    return Object.fromEntries(repos.map((repo) => [repo, found[repo] ?? { error: "there is no result" }]));
+}
+
 // The sections of a dashboard and how many updates each lists. A section
 // without a checkbox (Detected Dependencies) is left out.
 export function sections(body = "") {
@@ -234,7 +246,7 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}, pro
 // new; one item may stand for several alerts.
 export function needsYou(results) {
     const items = [];
-    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, apart: days, release } of results) {
+    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, apart: days, release, images } of results) {
         const link = `[${short(repo)}](${url(repo)})`;
         if (error) {
             items.push({ keys: [`error:${repo}`], text: `${link}: could not be read — ${cell(error).slice(0, 200)}` });
@@ -274,6 +286,16 @@ export function needsYou(results) {
                 text: `[${short(repo)}](${url(repo, `/compare/${release.tag}...${TO}`)}): ${release.fixes} fix(deps) since ${release.tag} wait for a release the runner does not start — ${cell(release.reason)}. Release by hand (Actions → Create Release).`,
             });
         }
+        // One key per tag: it notifies once per release, not for every new gap.
+        if (images?.gaps?.length) {
+            const names = [...new Set(images.gaps.map(({ name }) => name))];
+            const more = names.length > 3 ? ` and ${names.length - 3} more` : "";
+            const worst = images.gaps.some(({ severity }) => severity === "critical") ? "critical" : "high";
+            items.push({
+                keys: [`image:${repo}:${release?.tag}`],
+                text: `[${short(repo)}](${url(repo, `/compare/${release?.tag}...${TO}`)}): the image of ${release?.tag} has ${new Set(images.gaps.map(({ id }) => id)).size} vulnerabilities (${worst}) that \`:${TO}\` no longer has — ${names.slice(0, 3).map(cell).join(", ")}${more}. Write a line in \`.release/next.md\` and release by hand (Actions → Create Release).`,
+            });
+        }
         for (const pull of open) {
             const ref = `[${short(repo)}#${pull.number}](${pull.url}) ${cell(pull.title)}`;
             if (pull.state === "red") items.push({ keys: [`red:${repo}#${pull.number}`], text: `${ref}: checks are red` });
@@ -294,6 +316,14 @@ export function needsYou(results) {
                 text: `[${short(repo)}](${url(repo, "/security/dependabot")}): ${left.length} alert(s) Renovate has not fixed — ${[...new Set(names)].join(", ")}`,
             });
         }
+    }
+    // Once for all of them: mostly it is the scanner or its database.
+    const unscanned = results.filter(({ images }) => images?.error);
+    if (unscanned.length) {
+        items.push({
+            keys: ["image-scan"],
+            text: `The released images of ${unscanned.map(({ repo }) => short(repo)).join(", ")} could not be scanned — ${cell(unscanned[0].images.error)}`,
+        });
     }
     // Once, not per project: it is a permission of the app.
     if (results.some(({ release }) => release?.auto && release.unreadable)) {
@@ -417,7 +447,7 @@ export async function publish(api, home, issue, body, fresh, mention) {
 }
 
 async function main() {
-    const { OVERVIEW_TOKEN, OVERVIEW_ACTIONS_TOKEN, OVERVIEW_BOT, OVERVIEW_REPOSITORY, OVERVIEW_MENTION, OVERVIEW_RUN_URL, OVERVIEW_TAGS, OVERVIEW_RELEASE_REPOSITORIES, OVERVIEW_PROMOTE_REPOSITORIES, GITHUB_STEP_SUMMARY } =
+    const { OVERVIEW_TOKEN, OVERVIEW_ACTIONS_TOKEN, OVERVIEW_BOT, OVERVIEW_REPOSITORY, OVERVIEW_MENTION, OVERVIEW_RUN_URL, OVERVIEW_TAGS, OVERVIEW_RELEASE_REPOSITORIES, OVERVIEW_PROMOTE_REPOSITORIES, OVERVIEW_IMAGES, GITHUB_STEP_SUMMARY } =
         process.env;
     if (!OVERVIEW_TOKEN || !OVERVIEW_BOT || !OVERVIEW_REPOSITORY) {
         throw new Error("OVERVIEW_TOKEN, OVERVIEW_BOT and OVERVIEW_REPOSITORY have to be set");
@@ -432,6 +462,8 @@ async function main() {
         runsApi: OVERVIEW_ACTIONS_TOKEN ? githubApi(OVERVIEW_ACTIONS_TOKEN) : undefined,
     };
     const results = await collect(api, repos, OVERVIEW_BOT, now, JSON.parse(OVERVIEW_TAGS || "{}"), release, JSON.parse(OVERVIEW_PROMOTE_REPOSITORIES || "[]"));
+    const images = scanned(OVERVIEW_IMAGES, release.auto);
+    for (const result of results) result.images = images[result.repo];
     const items = needsYou(results);
     const body = render(results, items, { bot: OVERVIEW_BOT, now, runUrl: OVERVIEW_RUN_URL });
     const existing = await findIssue(api, OVERVIEW_REPOSITORY, OVERVIEW_BOT);
