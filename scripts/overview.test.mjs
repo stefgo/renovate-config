@@ -9,6 +9,8 @@ import { apart, blocked, scanned,
     disabled,
     needsYou,
     newItems,
+    outside,
+    plain,
     previousKeys,
     publish,
     pulls,
@@ -190,6 +192,36 @@ describe("a pull request Renovate does not merge", () => {
     it("is left to the red or missing checks", async () => {
         assert.equal(await reason({ days: 9 }, { runs: [run("failure")] }), undefined);
         assert.equal(await reason({ days: 9 }, { runs: [] }), undefined);
+    });
+});
+
+describe("a pull request of someone else", () => {
+    const pullList = [pull(1), pull(2, { login: "stefgo" }), pull(3, { login: "guest" }), { ...pull(4, { login: "guest" }), draft: true }, pull(5, { login: "dependabot[bot]" }), { ...pull(6), user: null }];
+
+    it("is neither the bot's nor the maintainer's, and no draft", async () => {
+        const found = await outside(fakeApi({ pullList }).api, REPO, BOT);
+        assert.deepEqual(
+            found.map(({ number, author }) => [number, author]),
+            [
+                [3, "guest"],
+                [5, "dependabot[bot]"],
+                [6, "ghost"],
+            ],
+        );
+    });
+
+    it("needs you once per pull request, and stays out of the bot's column", async () => {
+        const results = await collect(fakeApi({ pullList: [pull(3, { login: "guest" })] }).api, [REPO], BOT, NOW);
+        const items = needsYou(results);
+        assert.deepEqual(items.map((item) => item.keys), [[`outside:${REPO}#3`]]);
+        assert.match(items[0].text, /from guest, waits for your review$/);
+        assert.deepEqual(results[0].pulls, []);
+    });
+
+    it("cannot mention, link, show an image or hide the rest", () => {
+        const text = plain("<!-- @octocat\n[a](https://e.vil) ![i](x) WWW.e.vil `c` a\\b stefgo/x#1 | &lt;");
+        assert.doesNotMatch(text, /[<>`[\]()!|\\\n]|@\w|:\/\/|www\.|#\d+(?![\d;])|&(?!#\d+;)/i);
+        assert.equal(plain("Add European Portuguese translation"), "Add European Portuguese translation");
     });
 });
 

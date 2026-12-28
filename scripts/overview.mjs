@@ -9,7 +9,7 @@
 // listed at the top under "Needs you": a red pull request, one that is merged by
 // hand, one without checks (Renovate never merges it), one Renovate should have
 // merged and has not, an error or a decision in
-// a dashboard, an alert without a fix, one Renovate has not fixed within a
+// a dashboard, a pull request of someone else, an alert without a fix, one Renovate has not fixed within a
 // week, a dev or main whose checks hold the bot's updates, a tag the projects use that the default branch is ahead of, a release
 // the runner started that failed, one it holds for work of the maintainer, or a
 // workflow GitHub has disabled because the repository was quiet for 60 days.
@@ -60,6 +60,15 @@ async function pages(api, path, list = (body) => body) {
         if (items.length < PER_PAGE) return all;
     }
 }
+
+// For what a stranger wrote: the bot publishes it, so it must not mention anyone,
+// link, show an image or open an HTML comment. The zero-width space breaks what
+// GitHub links even without markup.
+export const plain = (text) =>
+    text
+        .replace(/\s+/g, " ")
+        .replace(/[\\`*_~[\]()<>!#|&]/g, (char) => `&#${char.codePointAt(0)};`)
+        .replace(/@|:(?=\/\/)|www(?=\.)/gi, "$&\u200b");
 
 const url = (repo, path = "") => `https://github.com/${repo}${path}`;
 const short = (repo) => repo.split("/")[1];
@@ -146,6 +155,16 @@ export async function pulls(api, repo, bot, now) {
         });
     }
     return result;
+}
+
+// The open pull requests that are neither the bot's nor the maintainer's. Nothing
+// else tells of them once the repositories are no longer watched. Dependabot's
+// count as well: nobody merges them either. A draft waits for its author.
+export async function outside(api, repo, bot) {
+    const [owner] = repo.split("/");
+    return (await pages(api, `/repos/${repo}/pulls?state=open`))
+        .filter((pull) => !pull.draft && ![bot, owner].includes(pull.user?.login))
+        .map((pull) => ({ number: pull.number, title: pull.title, url: pull.html_url, author: pull.user?.login ?? "ghost" }));
 }
 
 // What scripts/images.mjs found, from its file. A scan that did not come to an end
@@ -253,6 +272,7 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}, pro
                 repo,
                 alerts: await alerts(api, repo, now),
                 pulls: await pulls(api, repo, bot, now),
+                outside: await outside(api, repo, bot),
                 dashboard: await dashboard(api, repo, bot),
                 lag: tags[repo] ? await tagLag(api, repo, tags[repo]) : undefined,
                 apart: promoted.includes(repo) ? daysSince(await apart(api, repo, bot), now) : undefined,
@@ -272,7 +292,7 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}, pro
 // new; one item may stand for several alerts.
 export function needsYou(results) {
     const items = [];
-    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, apart: days, dev, main, release, images, disabled: asleep = [] } of results) {
+    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, apart: days, dev, main, release, images, disabled: asleep = [], outside: others = [] } of results) {
         const link = `[${short(repo)}](${url(repo)})`;
         if (error) {
             items.push({ keys: [`error:${repo}`], text: `${link}: could not be read — ${cell(error).slice(0, 200)}` });
@@ -348,6 +368,12 @@ export function needsYou(results) {
             else if (pull.state === "none") items.push({ keys: [`no-checks:${repo}#${pull.number}`], text: `${ref}: has no checks, so Renovate does not merge it` });
             else if (pull.manual) items.push({ keys: [`manual:${repo}#${pull.number}`], text: `${ref}: is merged by hand` });
             else if (pull.stuck) items.push({ keys: [`stuck:${repo}#${pull.number}`], text: `${ref}: ${pull.stuck}` });
+        }
+        for (const pull of others) {
+            items.push({
+                keys: [`outside:${repo}#${pull.number}`],
+                text: `[${short(repo)}#${pull.number}](${pull.url}) ${plain(pull.title)}: from ${plain(pull.author)}, waits for your review`,
+            });
         }
         for (const { heading, count } of board?.sections ?? []) {
             if (NEEDS_YOU.test(heading)) {
