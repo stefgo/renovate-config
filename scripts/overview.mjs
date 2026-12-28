@@ -9,7 +9,7 @@
 // listed at the top under "Needs you": a red pull request, one that is merged by
 // hand, one without checks (Renovate never merges it), one Renovate should have
 // merged and has not, an error or a decision in
-// a dashboard, a pull request of someone else, an alert without a fix, one Renovate has not fixed within a
+// a dashboard, an issue or a pull request of someone else, an alert without a fix, one Renovate has not fixed within a
 // week, a dev or main whose checks hold the bot's updates, a tag the projects use that the default branch is ahead of, a release
 // the runner started that failed, one it holds for work of the maintainer, or a
 // workflow GitHub has disabled because the repository was quiet for 60 days.
@@ -157,14 +157,15 @@ export async function pulls(api, repo, bot, now) {
     return result;
 }
 
-// The open pull requests that are neither the bot's nor the maintainer's. Nothing
-// else tells of them once the repositories are no longer watched. Dependabot's
-// count as well: nobody merges them either. A draft waits for its author.
+// The open issues and pull requests that are neither the bot's nor the maintainer's.
+// Nothing else tells of them once the repositories are no longer watched.
+// Dependabot's count as well: nobody merges them either. A draft waits for its
+// author. The issues endpoint lists both.
 export async function outside(api, repo, bot) {
     const [owner] = repo.split("/");
-    return (await pages(api, `/repos/${repo}/pulls?state=open`))
-        .filter((pull) => !pull.draft && ![bot, owner].includes(pull.user?.login))
-        .map((pull) => ({ number: pull.number, title: pull.title, url: pull.html_url, author: pull.user?.login ?? "ghost" }));
+    return (await pages(api, `/repos/${repo}/issues?state=open`))
+        .filter((item) => !item.draft && ![bot, owner].includes(item.user?.login))
+        .map((item) => ({ number: item.number, title: item.title, url: item.html_url, author: item.user?.login ?? "ghost", issue: !item.pull_request }));
 }
 
 // What scripts/images.mjs found, from its file. A scan that did not come to an end
@@ -369,10 +370,10 @@ export function needsYou(results) {
             else if (pull.manual) items.push({ keys: [`manual:${repo}#${pull.number}`], text: `${ref}: is merged by hand` });
             else if (pull.stuck) items.push({ keys: [`stuck:${repo}#${pull.number}`], text: `${ref}: ${pull.stuck}` });
         }
-        for (const pull of others) {
+        for (const item of others) {
             items.push({
-                keys: [`outside:${repo}#${pull.number}`],
-                text: `[${short(repo)}#${pull.number}](${pull.url}) ${plain(pull.title)}: from ${plain(pull.author)}, waits for your review`,
+                keys: [`outside:${repo}#${item.number}`],
+                text: `[${short(repo)}#${item.number}](${item.url}) ${plain(item.title)}: ${item.issue ? "issue " : ""}from ${plain(item.author)}, waits for your ${item.issue ? "answer" : "review"}`,
             });
         }
         for (const { heading, count } of board?.sections ?? []) {

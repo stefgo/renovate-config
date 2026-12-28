@@ -102,7 +102,7 @@ function fakeApi(state = {}) {
     return { api, calls, writes: () => calls.filter(({ method }) => method !== "GET") };
 }
 
-const dashboardIssue = { number: 3, title: "Dependency Dashboard", html_url: `https://github.com/${REPO}/issues/3`, body: DASHBOARD_BODY };
+const dashboardIssue = { number: 3, user: { login: BOT }, title: "Dependency Dashboard", html_url: `https://github.com/${REPO}/issues/3`, body: DASHBOARD_BODY };
 
 describe("sections", () => {
     it("counts the updates of each section and leaves out the rest", () => {
@@ -195,26 +195,29 @@ describe("a pull request Renovate does not merge", () => {
     });
 });
 
-describe("a pull request of someone else", () => {
-    const pullList = [pull(1), pull(2, { login: "stefgo" }), pull(3, { login: "guest" }), { ...pull(4, { login: "guest" }), draft: true }, pull(5, { login: "dependabot[bot]" }), { ...pull(6), user: null }];
+describe("an issue or a pull request of someone else", () => {
+    // The issues endpoint marks a pull request and leaves an issue unmarked.
+    const listed = (number, options) => ({ ...pull(number, options), pull_request: {} });
+    const issues = [listed(1), pull(2, { login: "stefgo" }), listed(3, { login: "guest" }), { ...listed(4, { login: "guest" }), draft: true }, listed(5, { login: "dependabot[bot]" }), { ...pull(6), user: null }, dashboardIssue];
 
     it("is neither the bot's nor the maintainer's, and no draft", async () => {
-        const found = await outside(fakeApi({ pullList }).api, REPO, BOT);
+        const found = await outside(fakeApi({ issues }).api, REPO, BOT);
         assert.deepEqual(
-            found.map(({ number, author }) => [number, author]),
+            found.map(({ number, author, issue }) => [number, author, issue]),
             [
-                [3, "guest"],
-                [5, "dependabot[bot]"],
-                [6, "ghost"],
+                [3, "guest", false],
+                [5, "dependabot[bot]", false],
+                [6, "ghost", true],
             ],
         );
     });
 
-    it("needs you once per pull request, and stays out of the bot's column", async () => {
-        const results = await collect(fakeApi({ pullList: [pull(3, { login: "guest" })] }).api, [REPO], BOT, NOW);
+    it("needs you once each, and stays out of the bot's column", async () => {
+        const results = await collect(fakeApi({ issues: [listed(3, { login: "guest" }), pull(4, { login: "guest" })] }).api, [REPO], BOT, NOW);
         const items = needsYou(results);
-        assert.deepEqual(items.map((item) => item.keys), [[`outside:${REPO}#3`]]);
-        assert.match(items[0].text, /from guest, waits for your review$/);
+        assert.deepEqual(items.map((item) => item.keys), [[`outside:${REPO}#3`], [`outside:${REPO}#4`]]);
+        assert.match(items[0].text, /: from guest, waits for your review$/);
+        assert.match(items[1].text, /: issue from guest, waits for your answer$/);
         assert.deepEqual(results[0].pulls, []);
     });
 

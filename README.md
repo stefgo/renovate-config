@@ -286,8 +286,8 @@ or not: a repository without a renovate config shows its alerts only.
   update of the running system), one
   without any check (Renovate never merges it), one Renovate should have merged
   and has not (it cannot build the lock file, green for three days, or open for a
-  week), a pull request of someone else, Dependabot included, unless it is a draft
-  (once, when it is opened or ready), a dashboard section that waits
+  week), an issue or a pull request of someone else, Dependabot included, unless it
+  is a draft (once, when it is opened or ready), a dashboard section that waits
   for a decision or reports an error, an alert without a fix, an alert with a fix
   still open after a week (the lock file refresh had its chance), alerts that are
   turned off, a repository that could not be read, a tag the projects use
@@ -311,7 +311,7 @@ or not: a repository without a renovate config shows its alerts only.
   keys of the last run are kept in a comment at its top.
 
 The repositories need not be watched for this: the comment reaches the owner as a
-mention. The title of someone else's pull request is written as plain text, since the
+mention. The title someone else gave is written as plain text, since the
 bot publishes it: it can mention nobody and link nowhere.
 
 A run with the step `open` brings no new overview: it runs without automerge and
