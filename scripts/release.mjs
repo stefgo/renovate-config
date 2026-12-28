@@ -134,7 +134,7 @@ export async function decide(api, repo, bot, { runs } = {}) {
 
     const head = found.commits.at(-1).sha;
     const red = await notGreen(api, repo, head);
-    if (red) return hold(red);
+    if (red) return hold(red, { unchecked: head });
 
     const behind = await devAhead(api, repo);
     if (behind) return hold(`${FROM} has ${behind} commit(s) that ${TO} does not have`);

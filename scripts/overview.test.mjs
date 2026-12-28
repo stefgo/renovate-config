@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { apart, scanned,
+import { apart, blocked, scanned,
     GREEN_DAYS,
     STALE_DAYS,
     TITLE,
@@ -246,6 +246,69 @@ describe("main and dev apart", () => {
         const [item] = of(2);
         assert.deepEqual(item.keys, [`apart:${REPO}`]);
         assert.match(item.text, /git merge origin\/main/);
+    });
+});
+
+describe("checks that hold the bot's updates", () => {
+    const SHA = "d".repeat(40);
+    const of = (reason, days = 0) => {
+        const api = async (method, path) => {
+            assert.equal(path, `/repos/${REPO}/commits/${SHA}`);
+            return { commit: { committer: { date: daysAgo(days) } } };
+        };
+        return blocked(api, REPO, { reason, unchecked: SHA }, NOW);
+    };
+    const item = (result) => needsYou([{ repo: REPO, alerts: { open: [] }, ...result }]);
+
+    it("count at once when red, and after a day without a result", async () => {
+        assert.deepEqual(await of("red: Build"), { reason: "red: Build", sha: SHA });
+        for (const reason of ["no check has run", "still running: Build"]) {
+            assert.equal(await of(reason, 0.9), undefined);
+            assert.deepEqual(await of(reason, 1), { reason, sha: SHA });
+        }
+    });
+
+    it("do not count where something else holds the project", async () => {
+        assert.equal(await blocked(undefined, REPO, { reason: "1 commit(s) not from the bot" }, NOW), undefined);
+    });
+
+    it("need you once per branch, with what to do", () => {
+        const [dev, ...others] = item({ dev: { reason: "red: Build", sha: SHA } });
+        assert.deepEqual([dev.keys, others], [[`blocked:${REPO}:dev`], []]);
+        assert.match(dev.text, /\/commit\/d{40}\).*\(red: Build\), so no update reaches main.*re-run the failed job/);
+        const [main] = item({ main: { reason: "red: Image", sha: SHA } });
+        assert.deepEqual(main.keys, [`blocked:${REPO}:main`]);
+        assert.match(main.text, /the runner releases nothing/);
+        assert.match(item({ dev: { reason: "no check has run", sha: SHA } })[0].text, /\*Run workflow\* on dev/);
+        assert.match(item({ dev: { reason: "still running: Build", sha: SHA } })[0].text, /Cancel the run that hangs/);
+        assert.deepEqual(item({}), []);
+    });
+
+    // From GitHub's answers to the item: dev and main each one commit of the bot
+    // ahead, or one of the maintainer.
+    const project = async ({ login = BOT, conclusion = "failure", promoted = [REPO] } = {}) => {
+        const commits = [{ sha: SHA, author: { login }, commit: { message: "fix(deps): update a", verification: { verified: true }, committer: { date: daysAgo(0) } } }];
+        const { api } = fakeApi({ latest: "v1.0.0", runs: [run(conclusion, "Build")] });
+        const answer = async (method, path) => {
+            if (path.endsWith("/git/ref/heads/dev")) return { object: { sha: SHA } };
+            if (path.includes("/compare/")) return { ahead_by: 1, behind_by: 0, commits };
+            if (path.includes("/contents/")) return { content: "" };
+            return api(method, path);
+        };
+        return collect(answer, [REPO], BOT, NOW, {}, { auto: [REPO], runsApi: answer }, promoted);
+    };
+    const keys = async (state) => needsYou(await project(state)).flatMap((entry) => entry.keys).filter((key) => key.startsWith("blocked:"));
+
+    it("are found on dev and on main", async () => {
+        assert.deepEqual(await keys(), [`blocked:${REPO}:dev`, `blocked:${REPO}:main`]);
+        assert.deepEqual(await keys({ promoted: [] }), [`blocked:${REPO}:main`]);
+        assert.deepEqual(await keys({ conclusion: "success" }), []);
+        assert.deepEqual(await keys({ login: "stefgo" }), []);
+    });
+
+    it("show in the table", async () => {
+        const body = render(await project(), [], { bot: BOT, now: NOW });
+        assert.match(body, /dev held: red: Build \|/);
     });
 });
 

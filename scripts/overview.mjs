@@ -10,7 +10,7 @@
 // hand, one without checks (Renovate never merges it), one Renovate should have
 // merged and has not, an error or a decision in
 // a dashboard, an alert without a fix, one Renovate has not fixed within a
-// week, a tag the projects use that the default branch is ahead of, a release
+// week, a dev or main whose checks hold the bot's updates, a tag the projects use that the default branch is ahead of, a release
 // the runner started that failed, one it holds for work of the maintainer, or a
 // workflow GitHub has disabled because the repository was quiet for 60 days.
 // An item that was not there on the last run is posted as a comment as well, so
@@ -24,7 +24,7 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { FROM, TO, cell, checks, foreignTo, githubApi } from "./promote.mjs";
+import { FROM, TO, cell, checks, decide as decidePromotion, foreignTo, githubApi } from "./promote.mjs";
 import { decide, lastRelease, nextReleaseDay, releaseRuns, since } from "./release.mjs";
 
 export const TITLE = "Dependency Overview";
@@ -35,6 +35,8 @@ export const SEVERITIES = ["critical", "high", "medium", "low"];
 export const STALE_DAYS = 7;
 // A run settles it, and that is a day after the release at most.
 export const APART_DAYS = 2;
+// Checks end within hours. A commit without a result after a day gets none.
+export const UNCHECKED_DAYS = 1;
 // Renovate merges on the run after the checks turned green, one pull request a
 // day. Green on the same commit for three days means it tried and will not.
 export const GREEN_DAYS = 3;
@@ -200,6 +202,18 @@ export async function apart(api, repo, bot) {
     return [first(dev), first(main)].sort()[1];
 }
 
+// The checks that keep a commit of the bot from going on, or undefined: red at
+// once, since nobody is told of a red commit of the bot, and no result after a
+// day. { reason, sha } from what promote.mjs or release.mjs decided.
+export async function blocked(api, repo, { reason, unchecked: sha }, now) {
+    if (!sha) return undefined;
+    if (!reason.startsWith("red: ")) {
+        const { commit } = await api("GET", `/repos/${repo}/commits/${sha}`);
+        if (daysSince(commit.committer.date, now) < UNCHECKED_DAYS) return undefined;
+    }
+    return { reason, sha };
+}
+
 // What waits since the last release: { auto, tag, url, ahead, fixes } and, for a
 // project the runner releases, its decision and a failed release it started.
 // runsApi reads the release runs; without it they are unknown (unreadable).
@@ -234,6 +248,7 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}, pro
     const results = [];
     for (const repo of repos) {
         try {
+            const state = await releaseState(api, repo, bot, auto.includes(repo), runsApi);
             results.push({
                 repo,
                 alerts: await alerts(api, repo, now),
@@ -241,7 +256,9 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}, pro
                 dashboard: await dashboard(api, repo, bot),
                 lag: tags[repo] ? await tagLag(api, repo, tags[repo]) : undefined,
                 apart: promoted.includes(repo) ? daysSince(await apart(api, repo, bot), now) : undefined,
-                release: await releaseState(api, repo, bot, auto.includes(repo), runsApi),
+                dev: promoted.includes(repo) ? await blocked(api, repo, await decidePromotion(api, repo, bot), now) : undefined,
+                release: state,
+                main: await blocked(api, repo, state, now),
                 disabled: runsApi ? await disabled(runsApi, repo) : [],
             });
         } catch (error) {
@@ -255,7 +272,7 @@ export async function collect(api, repos, bot, now, tags = {}, release = {}, pro
 // new; one item may stand for several alerts.
 export function needsYou(results) {
     const items = [];
-    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, apart: days, release, images, disabled: asleep = [] } of results) {
+    for (const { repo, error, alerts: found, pulls: open = [], dashboard: board, lag, apart: days, dev, main, release, images, disabled: asleep = [] } of results) {
         const link = `[${short(repo)}](${url(repo)})`;
         if (error) {
             items.push({ keys: [`error:${repo}`], text: `${link}: could not be read — ${cell(error).slice(0, 200)}` });
@@ -275,6 +292,20 @@ export function needsYou(results) {
             items.push({
                 keys: [`apart:${repo}`],
                 text: `[${short(repo)}](${url(repo, `/compare/${TO}...${FROM}`)}): ${TO} and ${FROM} have each had commits of their own for ${days} days, so no update reaches ${TO}. Merge ${TO} into ${FROM}: \`git switch ${FROM} && git pull && git merge origin/${TO}\`, settle the conflict, \`git push\`.`,
+            });
+        }
+        // One key per branch: it notifies when the branch gets stuck, not again for
+        // every update that follows.
+        for (const [branch, stuckAt, effect] of [[FROM, dev, `no update reaches ${TO}, security updates included`], [TO, main, "the runner releases nothing"]]) {
+            if (!stuckAt) continue;
+            const next = stuckAt.reason.startsWith("red: ")
+                ? "Open the commit and re-run the failed job; if it fails again, fix it"
+                : stuckAt.reason.startsWith("still running: ")
+                  ? "Cancel the run that hangs and start it again"
+                  : `Run the checks: Actions → the build or test workflow → *Run workflow* on ${branch}`;
+            items.push({
+                keys: [`blocked:${repo}:${branch}`],
+                text: `[${short(repo)}](${url(repo, `/commit/${stuckAt.sha}`)}): the checks of ${branch} hold the updates of the bot (${cell(stuckAt.reason)}), so ${effect}. ${next}.`,
             });
         }
         if (found.disabled) {
@@ -378,7 +409,7 @@ function dashboardCell(board) {
 
 // The last release and what waits since: released by the runner on its day,
 // held with the reason, or left to a release by hand.
-export function releaseCell(repo, release, now) {
+export function releaseCell(repo, release, now, dev) {
     if (!release?.tag) return "no release";
     const parts = [`[${cell(release.tag)}](${release.url})`];
     const waiting = release.fixes ? `[${release.fixes} fix(deps)](${url(repo, `/compare/${release.tag}...${TO}`)})` : "";
@@ -387,16 +418,17 @@ export function releaseCell(repo, release, now) {
     else if (release.action === "release") parts.push(`${waiting} → ${release.next ?? "patch"} on ${nextReleaseDay(now)}`);
     else if (release.action === "none") parts.push(quiet);
     else parts.push(`${waiting ? `${waiting}, ` : ""}held: ${cell(release.reason)}`);
+    if (dev) parts.push(`${FROM} held: ${cell(dev.reason)}`);
     if (release.failed) parts.push(`[last release failed](${release.failed.url})`);
     return parts.join(" · ");
 }
 
 export function render(results, items, { bot, now, runUrl }) {
     const keys = items.flatMap((item) => item.keys);
-    const rows = results.map(({ repo, error, alerts: found, pulls: open, dashboard: board, release }) => {
+    const rows = results.map(({ repo, error, alerts: found, pulls: open, dashboard: board, release, dev }) => {
         const name = `[${short(repo)}](${url(repo)})`;
         if (error) return `| ${name} | error | error | error | error |`;
-        return `| ${name} | ${alertCell(repo, found)} | ${pullCell(repo, open, bot)} | ${dashboardCell(board)} | ${releaseCell(repo, release, now)} |`;
+        return `| ${name} | ${alertCell(repo, found)} | ${pullCell(repo, open, bot)} | ${dashboardCell(board)} | ${releaseCell(repo, release, now, dev)} |`;
     });
     const stamp = new Date(now).toISOString().slice(0, 16).replace("T", " ");
     return [

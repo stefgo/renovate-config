@@ -132,7 +132,8 @@ export async function decide(api, repo, bot) {
     }
 
     const reason = await notGreen(api, repo, sha);
-    if (reason) return { action: "hold", reason };
+    // unchecked: only the checks are in the way, which the overview reports.
+    if (reason) return { action: "hold", reason, unchecked: sha };
     return { action: "promote", sha, reason: `${ahead} commit(s), up to ${sha.slice(0, 7)}` };
 }
 

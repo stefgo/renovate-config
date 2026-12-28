@@ -212,6 +212,11 @@ maintainer on `dev` therefore holds the project, **including the security update
 that come after it**, until `dev` is merged into `main` by hand: it may be
 unfinished, or meant for a beta first.
 
+Checks that hold the project are reported by [the overview](#the-overview) under
+*Needs you*: the applications build and start their image only after the merge into
+`dev`, so an update can be green in its pull request and red there. Red is reported at
+once, no result after a day. Not where the maintainer works on `dev`.
+
 A release puts a commit on `main` and takes `dev` along only while `dev` has
 nothing of its own. If an update was on `dev` by then, each branch has a commit the
 other lacks. As long as everything on `dev` is the bot's, the run then merges `main`
@@ -290,7 +295,9 @@ or not: a repository without a renovate config shows its alerts only.
   maintainer (once per release tag), a released image with vulnerabilities a new
   release would remove ([see below](#the-released-images)), a `main` and a `dev` that have each had
   commits of their own for two days (a conflict; not where the maintainer works on
-  `dev`), a workflow GitHub has disabled because the repository had no activity
+  `dev`), a `dev` whose checks keep the bot's updates from `main`, a `main` whose checks
+  keep the runner from a release (once per branch, not for every update that follows),
+  a workflow GitHub has disabled because the repository had no activity
   for 60 days, and an app that cannot read *Actions*.
 - **Repositories** below: the open alerts by severity, the bot's pull requests
   and their checks, what the Dependency Dashboard holds, and the **release**:
