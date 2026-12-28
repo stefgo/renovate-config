@@ -69,7 +69,7 @@ workflow in each repository.
 - `platformAutomerge: false` — no repository requires a check before a merge, so
   GitHub's native auto-merge would merge at once without waiting for one.
   Renovate checks the status itself and merges on its next run. The branch rules
-  there are only forbid deleting and force-pushing
+  there only forbid deleting and force-pushing
   (see [Connecting a repository](#connecting-a-repository)).
 - `semanticCommitType: chore` for npm, pip and pre-commit — a `fix` commit cuts a
   patch release, and a build tool, a test or a linter changes nothing a user

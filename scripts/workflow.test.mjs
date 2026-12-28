@@ -95,14 +95,17 @@ describe("renovate.yml", () => {
         assert.equal(/--package renovate@(\S+) /.exec(check)[1], version);
     });
 
-    it("asks for single permissions in every token, and for the repositories of the run in Renovate's", () => {
+    it("asks for single permissions in every token, and for the repositories in every one that may write", () => {
         const tokens = workflow.split("uses: actions/create-github-app-token@").slice(1).map((text) => text.split(/\n      - |\n\n/)[0]);
         assert.equal(tokens.length, 4);
         for (const token of tokens) assert.match(token, /permission-contents: /);
-        const renovate = tokens.filter((token) => token.includes("permission-workflows: write") && token.includes("repositories:"));
-        assert.equal(renovate.length, 1);
-        assert.match(renovate[0], /inputs\.repository \|\| join\(fromJSON\(env\.CONNECTED_REPOSITORIES\), ','\)/);
-        assert.doesNotMatch(renovate[0], /permission-actions/);
+        const [promote, release, renovate, all] = tokens;
+        assert.match(promote, /^ *repositories: \$\{\{ join\(fromJSON\(env\.PROMOTE_REPOSITORIES\), ','\) \}\}$/m);
+        assert.match(release, /^ *repositories: \$\{\{ join\(fromJSON\(env\.RELEASE_REPOSITORIES\), ','\) \}\}$/m);
+        assert.match(renovate, /inputs\.repository \|\| join\(fromJSON\(env\.CONNECTED_REPOSITORIES\), ','\)/);
+        assert.doesNotMatch(promote + renovate, /permission-actions/);
+        assert.deepEqual(release.match(/permission-.+: write/g), ["permission-actions: write"]);
+        assert.doesNotMatch(all, /: write/);
     });
 
     it("offers the steps that all starts, and release", () => {

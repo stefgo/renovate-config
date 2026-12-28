@@ -144,8 +144,8 @@ jobs:
       contents: read
     steps:
       # The App's token, so that the push to main starts the workflows there.
-      # Only what the script needs -- workflows, because moving main over a
-      # commit that changes a workflow file asks for it.
+      # Only what the script needs, and only for its projects -- workflows,
+      # because moving main over a commit that changes a workflow file asks for it.
       - name: Create app token
         id: app
         uses: actions/create-github-app-token@v3.5.0
@@ -153,6 +153,7 @@ jobs:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+          repositories: ${{ join(fromJSON(env.PROMOTE_REPOSITORIES), ',') }}
           permission-checks: read
           permission-contents: write
           permission-statuses: read
@@ -201,7 +202,8 @@ jobs:
           fi
 
       # Actions to start release.yml in the projects and see whether one runs;
-      # the rest to read what waits on main since the last release.
+      # the rest to read what waits on main since the last release. Only for the
+      # projects that are released.
       - name: Create app token
         if: steps.day.outputs.go
         id: app
@@ -210,6 +212,7 @@ jobs:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+          repositories: ${{ join(fromJSON(env.RELEASE_REPOSITORIES), ',') }}
           permission-actions: write
           permission-checks: read
           permission-contents: read
