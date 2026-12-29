@@ -148,7 +148,7 @@ jobs:
       # because moving main over a commit that changes a workflow file asks for it.
       - name: Create app token
         id: app
-        uses: actions/create-github-app-token@v3.5.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
@@ -160,12 +160,12 @@ jobs:
           permission-workflows: write
 
       - name: Checkout the script
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: scripts
           persist-credentials: false
 
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -207,7 +207,7 @@ jobs:
       - name: Create app token
         if: steps.day.outputs.go
         id: app
-        uses: actions/create-github-app-token@v3.5.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
@@ -220,13 +220,13 @@ jobs:
 
       - name: Checkout the script
         if: steps.day.outputs.go
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: scripts
           persist-credentials: false
 
       - if: steps.day.outputs.go
-        uses: actions/setup-node@v7.2.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -261,7 +261,7 @@ jobs:
       # installed on fails the whole run here.
       - name: Create app token
         id: app
-        uses: actions/create-github-app-token@v3.5.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
@@ -293,13 +293,13 @@ jobs:
       # in every repository as a postUpgradeTask. Renovate runs in a container
       # and clones the repositories there, so the script is mounted into it.
       - name: Checkout the release note script
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: scripts
           persist-credentials: false
 
       - name: Run Renovate
-        uses: renovatebot/github-action@v48.0.4
+        uses: renovatebot/github-action@6207c0d561960041bfbfef7521f6603c895b286a # v48.0.4
         with:
           token: ${{ steps.app.outputs.token }}
           # The image gets the app's token. The action's default is the moving
@@ -372,7 +372,7 @@ jobs:
       # valid for an hour, which is what the limit of the script comes from.
       - name: Create app token
         id: app
-        uses: actions/create-github-app-token@v3.5.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
@@ -383,12 +383,12 @@ jobs:
           permission-statuses: read
 
       - name: Checkout the script
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: scripts
           persist-credentials: false
 
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
