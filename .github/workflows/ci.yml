@@ -34,4 +34,4 @@ jobs:
       # The version the runner uses (renovate-version in renovate.yml); a test
       # compares them.
       - name: Validate the presets
-        run: npx --yes --package renovate@45.49.11 -- renovate-config-validator --strict default.json react.json renovate.json
+        run: npx --yes --package renovate@45.60.0 -- renovate-config-validator --strict default.json react.json renovate.json
